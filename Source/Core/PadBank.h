@@ -30,13 +30,13 @@ inline constexpr int padsPerBank = 16, numBanks = 8, numPads = padsPerBank * num
 using PadMap = std::array<PadPlay, numPads>;
 
 // 128 pads (banks A-H), so up to 128 slices are all playable. Pads reference slices by id, so slice edits never
-// silently re-point a pad. Default notes: A1 = C1 (36) upwards; pads past G12 (note 127) wrap to notes 0-35, so every
-// pad has its own MIDI note.
+// silently re-point a pad. Default notes: A1 = C-2 (0), the lowest key, upwards; the 128 pads fill notes 0-127 exactly,
+// so every pad has its own MIDI note.
 // followSlices: pad n tracks slice n (re-applied on every slice edit) until a pad is assigned by hand.
 class PadBank
 {
 public:
-    static constexpr int baseNote = 36; // C1 = pad A1, MPC convention
+    static constexpr int baseNote = 0; // C-2 = pad A1: slices play from the first key on the keyboard upwards
 
     PadBank()
     {

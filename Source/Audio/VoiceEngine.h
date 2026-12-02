@@ -43,6 +43,9 @@ struct VoiceParams
     bool chordKeepLength = true;
     int strumSamples = 0;                    // delay between voices, upwards
     std::array<int, 4> voiceSliceIds {};     // timbre chords: slice id per voice slot (root, 3rd, 5th, 7th/9th); 0 = same
+
+    // Tempo Lock (default on): slices follow the song tempo and the global Transpose is a keep-length (pitch-only) shift.
+    TempoLock tempoLock;
 };
 
 // Chord-Lock: semitones to move `midi` to the nearest pitch class in `mask` (0 when the mask is empty).
@@ -97,11 +100,11 @@ class VoiceEngine
 {
 public:
     static constexpr int maxVoices = 32;
-    static constexpr int baseNote = 36;     // pad mode without a pad map: C1 -> slice 1
+    static constexpr int baseNote = 0;      // pad mode without a pad map: C-2 (note 0, lowest key) -> slice 1
     static constexpr float chokeMs = 5.0f;  // fade applied to choked voices
 
     void prepare (double hostSampleRate) noexcept;
-    // Routes a note: keyboard mode -> the keyboard slice; pad mode -> every pad on that note (layers), or 36+n without pads.
+    // Routes a note: keyboard mode -> the keyboard slice; pad mode -> every pad on that note (layers), or note n -> slice n without pads.
     // pitchOffset (semitones) is added on top (e.g. a sequencer step's pitch).
     void noteOn (int note, float velocity, const SampleData&, const SliceSet&, const StretchBank*, const PadMap*,
                  const VoiceParams&, float pitchOffset = 0.0f) noexcept;

@@ -125,8 +125,13 @@ NeuroMPCEditor::NeuroMPCEditor (NeuroMPCProcessor& p) : AudioProcessorEditor (p)
                                                              &halfButton, &doubleButton, &resetButton, &allButton,
                                                              &preserveTransients, &pitchInfo, &rootNote,
                                                              &octaveDown, &octaveUp, &semitoneInfo, &fineCents, &pitchMode,
-                                                             &keyMode, &scale, &scaleRoot, &lfoShape, &lfoSync, &playKey, &keyMenu, &libraryButton })
+                                                             &keyMode, &scale, &scaleRoot, &lfoShape, &lfoSync, &playKey, &keyMenu, &libraryButton, &tempoLock })
         addAndMakeVisible (c);
+
+    attachButton (tempoLock, ParamIDs::tempoLock);
+    tempoLock.setTooltip ("Tempo lock (on by default): the sample's length follows the song tempo, and the Transpose knob "
+                          "re-pitches it without changing speed. Off: the sample plays at its original speed and Transpose "
+                          "changes the speed with the pitch (varispeed).");
 
     // Sample library: a browser over the waveform (your folders, by type / pack / BPM / key; preview; kit builder).
     addChildComponent (libraryPanel);
@@ -570,10 +575,10 @@ NeuroMPCEditor::NeuroMPCEditor (NeuroMPCProcessor& p) : AudioProcessorEditor (p)
         else if (! proc.startSplitStems())
             kitInfo.setText ("Load a song first", juce::dontSendNotification);
     };
-    kitToPads.setTooltip ("Put the recognised drums on the pads: A1 Kick, A2 Snare, A3 Closed Hat, A4 Open Hat, A5-A7 Toms, A8 Crash, "
-                          "A9 Ride, A10 Perc, A11 Tonal (best hit of each); the other hits on banks B-D. Done automatically by "
-                          "Deconstruct and Separate drums");
-    kitToPads.onClick = [this] { kitInfo.setText (juce::String (proc.assignKitToPads()) + " pads assigned (bank A = one of each drum)", juce::dontSendNotification); };
+    kitToPads.setTooltip ("Put the recognised drums on the pads: the best hit of each drum found, packed from A1 upward in "
+                          "MPC order (Kick, Snare, Closed Hat, Open Hat, Toms, Crash, Ride, Perc, Tonal) with no empty pads; "
+                          "the other hits on banks B+. Done automatically by Deconstruct and Separate drums");
+    kitToPads.onClick = [this] { kitInfo.setText (juce::String (proc.assignKitToPads()) + " pads assigned (bank A = one of each drum, from A1)", juce::dontSendNotification); };
     attachButton (drumOutputs, ParamIDs::drumOutputs);
     drumOutputs.setTooltip ("Off: everything on the main output. On: each drum on its own output (Kick, Snare, ...). In Logic, load "
                             "Neuro Sampler Suite as Multi-Output and click + on the instrument channel to add the aux channels");
@@ -1205,7 +1210,7 @@ NeuroMPCEditor::NeuroMPCEditor (NeuroMPCProcessor& p) : AudioProcessorEditor (p)
     }
 
     keyMode.addItemList ({ "Pads", "Keys" }, 1);
-    keyMode.setTooltip ("Pads: note 36+n plays slice n. Keys: the selected slice plays chromatically from its root");
+    keyMode.setTooltip ("Pads: note n plays slice n, starting at C-2 (the lowest key) on A1. Keys: the selected slice plays chromatically from its root");
 
     for (const auto& sc : neuro::scales)
         scale.addItem (sc.name, scale.getNumItems() + 1);
@@ -3012,7 +3017,8 @@ void NeuroMPCEditor::resized()
     controlDeck = { bottom.getX(), deckTop, bottom.getWidth(), selectors.getBottom() - deckTop };
 
     for (auto [box, width] : std::initializer_list<std::pair<juce::Component*, int>> { { &scaleRoot, 60 }, { &scale, 130 }, { &playKey, 116 },
-                                                                                        { &keyMenu, 60 }, { &lfoShape, 100 }, { &lfoSync, 80 } })
+                                                                                        { &keyMenu, 60 }, { &lfoShape, 100 }, { &lfoSync, 80 },
+                                                                                        { &tempoLock, 110 } })
     {
         box->setBounds (selectors.removeFromLeft (width));
         selectors.removeFromLeft (6);

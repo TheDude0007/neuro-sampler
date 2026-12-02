@@ -561,9 +561,9 @@ int main()
     CHECK (p.waitForBackgroundWork (20000));
     CHECK (p.getSampleAnalysis() != nullptr && p.getSampleAnalysis()->pitch.status != neuro::PitchEstimate::Status::pitched);
 
-    // UI audition path (lock-free FIFO) triggers playback.
+    // UI audition path (lock-free FIFO) triggers playback. Pad base is C-2 (note 0), so slice 2 is on note 1.
     p.editSlices ([] (auto& s) { s.grid (2); });
-    p.auditionNote (37, 1.0f);
+    p.auditionNote (1, 1.0f);
     CHECK (std::abs (render (p, 60).nonZero - 24000) <= 2);
 
     // State round-trip: parameters, sample path and slice ids/boundaries.
@@ -862,7 +862,7 @@ int main()
     // ---- Phase 14: parameter IDs, state versions, robustness, relink, presets, host sync ----
     {
         // Frozen automation IDs: renaming or removing any of these breaks saved automation in user projects.
-        const juce::StringArray frozen { "gain", "attack", "release", "playMode", "transpose", "fineTune", "bendRange", "lfoDepth",
+        const juce::StringArray frozen { "gain", "attack", "release", "playMode", "transpose", "tempoLock", "fineTune", "bendRange", "lfoDepth",
             "lfoRate", "lfoShape", "lfoSync", "lfoPhase", "keyMode", "scale", "scaleRoot", "arpOn", "arpLatch", "arpDirection", "arpRate",
             "arpGate", "arpOctaves", "arpSwing", "arpProbability", "arpRepeats", "arpVelocity", "arpRetrigger", "arpSeed", "arpAccent",
             "arpPhrase", "arpVariation", "arpVaryPitch", "arpVaryVelocity", "arpVaryRhythm", "arpReturn", "arpHumanTime",
@@ -1224,7 +1224,7 @@ int main()
             runFree (100, &sent, &audio, false);
             std::vector<int64_t> ons;
             int offs = 0;
-            for (auto& [when, msg] : sent) { if (msg.isNoteOn() && msg.getChannel() == 2 && msg.getNoteNumber() == 36) ons.push_back (when); offs += msg.isNoteOff() && msg.getChannel() == 2; }
+            for (auto& [when, msg] : sent) { if (msg.isNoteOn() && msg.getChannel() == 2 && msg.getNoteNumber() == 0) ons.push_back (when); offs += msg.isNoteOff() && msg.getChannel() == 2; }
             std::printf ("  lane -> MIDI ch 2: note-ons at %lld %lld %lld, %d note-offs, sampler peak %.3f\n", ons.size() > 0 ? (long long) ons[0] : -1LL,
                          ons.size() > 1 ? (long long) ons[1] : -1LL, ons.size() > 2 ? (long long) ons[2] : -1LL, offs,
                          audio.empty() ? 0.0f : *std::max_element (audio.begin(), audio.end()));
@@ -1372,11 +1372,12 @@ int main()
         CHECK (std::abs (peak (send ({ juce::MidiMessage::noteOn (10, 36, 1.0f) }, 4)) - 0.3f) < 0.005f);
         setParam (mm, ParamIDs::padBank, 0.0f);
         CHECK (std::abs (peak (send ({ juce::MidiMessage::allNotesOff (1), juce::MidiMessage::noteOn (10, 36, 1.0f) }, 4)) - 0.1f) < 0.005f);
-        // Pad channel 10: keys on channel 1 are not shifted (bank D selected: ch 10 note 36 -> D1 = 0.4; ch 1 -> A1 = 0.1).
+        // Pad channel 10: keys on channel 1 are not shifted (bank D selected: ch 10 pad-note 36 -> D1 = 0.4). A key on
+        // channel 1 is played directly, untranslated: with the C-2 pad base, note 0 is A1 = 0.1.
         setParam (mm, ParamIDs::padBank, 3.0f);
         setParam (mm, ParamIDs::padChannel, 10.0f);
         CHECK (std::abs (peak (send ({ juce::MidiMessage::allNotesOff (1), juce::MidiMessage::noteOn (10, 36, 1.0f) }, 4)) - 0.4f) < 0.005f);
-        CHECK (std::abs (peak (send ({ juce::MidiMessage::allNotesOff (1), juce::MidiMessage::noteOn (1, 36, 1.0f) }, 4)) - 0.1f) < 0.005f);
+        CHECK (std::abs (peak (send ({ juce::MidiMessage::allNotesOff (1), juce::MidiMessage::noteOn (1, 0, 1.0f) }, 4)) - 0.1f) < 0.005f);
         // The note-off goes to the pad its note-on reached, even if the bank changed in between (gate mode).
         setParam (mm, ParamIDs::playMode, 1.0f);
         setParam (mm, ParamIDs::release, 1.0f);

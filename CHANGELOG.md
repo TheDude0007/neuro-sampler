@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0 (2026-12-02): Tempo Lock, C-2 base note, gapless kits
+- **Tempo Lock** (toggle in the selectors row, **on by default**):
+  - **On:** sample length follows the song tempo, and the **Transpose** knob re-pitches the sample *without* changing its speed — it stays locked to the song's tempo. Tempo-follow only engages when the sample's native BPM is actually known (from file metadata or the file name), so one-shots and tones are never warped.
+  - **Off:** the sample plays at its original speed, and Transpose changes speed along with pitch (varispeed), the classic sampler behaviour.
+- **Samples start at C-2 (MIDI note 0):** pad A1 / slice 1 now sits on the lowest key on the keyboard. The hardware pad layout (MPK notes 36–51 → pads 1–16) is unchanged — the controller mapping is decoupled from the internal pad base.
+- **Drum kits pack from pad 1:** building a kit onto the pads now fills A1 upward with no gaps (previously the first slices could land on pads 5–8, leaving 1–4 empty).
+
 ## 1.13.0 (2026-11-19): Melodic engine
 - **Four new arp modes** (ARP tab ▸ direction). They follow the song key and work from a single key:
   - **Scale run:** climbs the song scale from the lowest held note over the arp's octaves.

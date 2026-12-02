@@ -85,6 +85,7 @@ namespace ParamIDs
     inline constexpr auto repeatGate   = "repeatGate";
     inline constexpr auto repeatSwing  = "repeatSwing";
     inline constexpr auto repeatLatch  = "repeatLatch";
+    inline constexpr auto tempoLock    = "tempoLock";
     // v1.9 chords from the song key.
     inline constexpr auto chords       = "chords";
     inline constexpr auto chordShape   = "chordShape";
@@ -407,6 +408,12 @@ private:
     bool seqWasRunning = false;
     std::atomic<int64_t> seqPlayStep { -1 };
     std::atomic<double> lastHostBpm { 120.0 };
+    // Tempo Lock: the loaded sample's native tempo (0 = unknown) and the current time-stretch factor that follows the
+    // song tempo (1 = no follow). The message thread recomputes the factor; the audio thread reads it for each voice.
+    std::atomic<double> sampleNativeTempo { 0.0 };
+    std::atomic<float> tempoFollowRatio { 1.0f };
+    std::atomic<float>* tempoLockParam = nullptr;
+    neuro::TempoLock currentTempoLock() const;
     std::atomic<uint16_t> chordMaskAtomic { 0 };
     uint16_t chordMask = 0;   // audio thread: latched chord
     int lastVariantSignature = 0; // message thread: re-plans variant renders when key change / Chord-Lock settings change

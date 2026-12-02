@@ -300,4 +300,33 @@ private:
     std::vector<SliceDefinition> slices;
 };
 
+// Global "Tempo Lock" overlay (engaged by default). While on, every slice's length follows the song tempo
+// (ratio = sample tempo / host tempo) and the global Transpose knob becomes a duration-preserving (keep-length) pitch
+// shift, so transposing re-pitches the sample without changing its speed. While off, ratio is 1 and the Transpose is
+// applied by resampling instead (speed follows pitch), so the sample plays at its original speed.
+struct TempoLock
+{
+    bool on = true;
+    float ratio = 1.0f;     // time-stretch multiplier applied to every slice; 1 = no tempo follow (unknown/own tempo)
+    float transpose = 0.0f; // global semitones folded into the keep-length render while locked
+};
+
+// The slice as the stretch renderer and the voice engine should treat it under Tempo Lock. The region is unchanged, so
+// StretchKey::of() still identifies the render uniquely.
+inline SliceDefinition withTempoLock (SliceDefinition s, const TempoLock& t) noexcept
+{
+    if (! t.on)
+        return s;
+
+    s.timeStretchRatio = std::clamp (s.timeStretchRatio * t.ratio, SliceSet::minStretch, SliceSet::maxStretch);
+
+    if (std::abs (t.transpose) > 1.0e-4f)
+    {
+        s.pitchSemitones = s.renderedPitch() + t.transpose; // on top of any per-slice keep-length pitch
+        s.pitchMode = PitchMode::keepLength;
+    }
+
+    return s;
+}
+
 } // namespace neuro

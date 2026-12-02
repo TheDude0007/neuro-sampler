@@ -26,6 +26,7 @@ NeuroMPCProcessor::NeuroMPCProcessor()
     releaseParam = apvts.getRawParameterValue (ParamIDs::release);
     modeParam    = apvts.getRawParameterValue (ParamIDs::playMode);
     transposeParam = apvts.getRawParameterValue (ParamIDs::transpose);
+    tempoLockParam = apvts.getRawParameterValue (ParamIDs::tempoLock);
     fineParam      = apvts.getRawParameterValue (ParamIDs::fineTune);
     bendRangeParam = apvts.getRawParameterValue (ParamIDs::bendRange);
     lfoDepthParam  = apvts.getRawParameterValue (ParamIDs::lfoDepth);
@@ -101,8 +102,11 @@ NeuroMPCProcessor::NeuroMPCProcessor()
     repeatLatchParam = apvts.getRawParameterValue (ParamIDs::repeatLatch);
     padNoteHeld.fill (-1);
 
+    // Generic 16-pad controller layout: notes 36-51 (Akai MPC/MPK default). This is the HARDWARE's note map, independent
+    // of NEURO's internal pad base, so a controller's pads keep mapping to NEURO pads by position when Pads Follow Bank
+    // is on (the pad's own note is substituted after translation).
     for (int i = 0; i < neuro::padsPerBank; ++i)
-        hardwarePadNotes[(size_t) i] = neuro::PadBank::baseNote + i; // generic 16-pad layout: notes 36-51
+        hardwarePadNotes[(size_t) i] = 36 + i;
 
     publishHardwarePads();
     publishMidiRouting();
@@ -300,6 +304,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout NeuroMPCProcessor::createLay
         layout.add (std::make_unique<AudioParameterInt> (ParameterID { ParamIDs::chordVoice[i], 1 }, voiceNames[i], 0, neuro::numPads, 0,
                                                          AudioParameterIntAttributes().withStringFromValueFunction (
                                                              [] (int v, int) { return v == 0 ? String ("Same") : "Slice " + String (v); })));
+
+    // New parameters are appended at the end so existing host automation and controller assignments keep their indices.
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::tempoLock, 1 }, "Tempo Lock", true));
     return layout;
 }
 
@@ -378,6 +385,7 @@ void NeuroMPCProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     vp.chordVoicing = (neuro::ChordVoicing) juce::jlimit (0, 2, (int) chordVoicingParam->load());
     vp.chordKeepLength = chordRenderParam->load() < 0.5f;
     vp.strumSamples = (int) (chordStrumParam->load() * 0.001 * hostSampleRate);
+    vp.tempoLock = currentTempoLock();
 
     if (sl != nullptr)
         for (int i = 0; i < 4; ++i)
@@ -1015,7 +1023,10 @@ bool NeuroMPCProcessor::buildKit (const std::vector<juce::File>& sounds, const j
 // Renders [from, to) in chunks, filling the per-sample global pitch offset: transpose + fine + bend + LFO.
 void NeuroMPCProcessor::renderWithModulation (const neuro::OutputBuses& outs, int from, int to)
 {
-    const auto base = transposeParam->load() + fineParam->load() / 100.0f + bendSemitones;
+    // While Tempo Lock is on, the Transpose knob is a keep-length shift baked into each voice's render, so it is left out
+    // of the realtime (resampling) pitch here; fine tune, pitch bend and the LFO stay realtime. Unlocked, Transpose
+    // resamples here as usual, changing speed with pitch.
+    const auto base = (tempoLockParam->load() > 0.5f ? 0.0f : transposeParam->load()) + fineParam->load() / 100.0f + bendSemitones;
     const auto depth = lfoDepthParam->load();
     const auto shape = (int) lfoShapeParam->load();
     const auto phaseOffset = lfoPhaseParam->load() / 360.0;
@@ -1407,6 +1418,19 @@ bool NeuroMPCProcessor::loadSample (const juce::File& file, juce::String& error)
     {
         error = "Failed to decode: " + file.getFileName();
         return false;
+    }
+
+    // Native tempo for Tempo Lock's time-stretch: only when it is reliably known — the file's metadata, else a BPM named
+    // in the file. Arbitrary audio is never tempo-guessed here: a wrong estimate would silently warp one-shots and tones
+    // to the "wrong" speed. Unknown (0) leaves the sample at its own speed; the Transpose is still keep-length while locked.
+    {
+        double native = data->fileTempo;
+
+        if (native <= 0.0)
+            if (const auto info = neuro::classifySample (file.getFileNameWithoutExtension().toStdString(), {}); info.bpm > 0)
+                native = info.bpm;
+
+        sampleNativeTempo.store (native >= 40.0 && native <= 300.0 ? native : 0.0);
     }
 
     sample = data;
@@ -2131,8 +2155,8 @@ int NeuroMPCProcessor::assignKitToPads()
     for (auto& v : byClass)
         std::stable_sort (v.begin(), v.end(), [] (const auto& a, const auto& b) { return a.first > b.first; });
 
-    // Bank A: the best hit of each drum in MPC order (A1 Kick, A2 Snare, A3 Closed Hat, ...). Banks B-D: every other
-    // hit, drum by drum. Unused pads are cleared.
+    // Bank A: the best hit of each drum that is present, packed from A1 in MPC drum order (A1, A2, A3, ... with no empty
+    // pads). Banks B+: every other hit, drum by drum. Unused pads are cleared.
     int assigned = 0;
     editPads ([&] (neuro::PadBank& bank)
     {
@@ -2148,9 +2172,11 @@ int NeuroMPCProcessor::assignKitToPads()
             ++assigned;
         };
 
+        int slot = 0; // next free pad in bank A, so present drums fill A1 upward with no gaps
+
         for (int cls = 0; cls < neuro::numDrumClasses; ++cls)
-            if (! byClass[(size_t) cls].empty())
-                put (cls, cls, byClass[(size_t) cls].front().second, 1);
+            if (! byClass[(size_t) cls].empty() && slot < neuro::padsPerBank)
+                put (slot++, cls, byClass[(size_t) cls].front().second, 1);
 
         auto next = neuro::padsPerBank;
 
@@ -2574,10 +2600,29 @@ void NeuroMPCProcessor::auditionChordDegree (int degree, bool on)
     auditionNote (padNote (bank * neuro::padsPerBank + juce::jlimit (0, 7, degree)), on ? 0.85f : 0.0f);
 }
 
+neuro::TempoLock NeuroMPCProcessor::currentTempoLock() const
+{
+    neuro::TempoLock t;
+    t.on = tempoLockParam != nullptr && tempoLockParam->load() > 0.5f;
+    t.ratio = tempoFollowRatio.load();
+    t.transpose = transposeParam->load();
+    return t;
+}
+
 int NeuroMPCProcessor::variantSignature() const
 {
     auto h = (uint32_t) (((getKeyShift() + 16) * 4 + (int) keyShiftModeParam->load() * 2 + (int) keyShiftScopeParam->load()) * 8
                          + (int) chordLockParam->load() * 2 + (isKeyboardMode() ? 1 : 0));
+
+    // Tempo Lock re-plans the renders when it is toggled, the song tempo moves, or (while locked) the Transpose changes.
+    const auto lock = currentTempoLock();
+    h = h * 131u + (uint32_t) (lock.on ? 1 : 0);
+
+    if (lock.on)
+    {
+        h = h * 131u + (uint32_t) std::lround (lock.ratio * 1000.0f);
+        h = h * 131u + (uint32_t) ((int) std::lround (lock.transpose) + 64);
+    }
     // Chords: which slices get voice renders.
     for (const auto v : { (int) chordsParam->load(), (int) chordRenderParam->load(), keyboardSliceIndex.load(),
                           (int) chordVoiceParams[0]->load(), (int) chordVoiceParams[1]->load(), (int) chordVoiceParams[2]->load(),
@@ -2668,10 +2713,15 @@ bool NeuroMPCProcessor::applyDetectedKey()
 // Builds the bank for the current slices from the cache, requests missing renders, evicts LRU entries.
 void NeuroMPCProcessor::refreshStretch()
 {
+    // Each slice is rendered as Tempo Lock sees it (length following the song tempo, the Transpose folded into a
+    // keep-length shift). The voice engine looks up the same effective slice, so the keys match.
+    const auto lock = currentTempoLock();
     auto bank = std::make_shared<neuro::StretchBank>();
 
-    for (const auto& s : slices.getSlices())
+    for (const auto& raw : slices.getSlices())
     {
+        const auto s = neuro::withTempoLock (raw, lock);
+
         if (! s.needsRender())
             continue;
 
@@ -2688,7 +2738,7 @@ void NeuroMPCProcessor::refreshStretch()
             // The renderer replaces any pending job for this slice, so forget older requests for it.
             std::erase_if (stretchRequested, [&] (const auto& k) { return k.sliceId == key.sliceId; });
             stretchRequested.push_back (key);
-            stretchRenderer.request (s.id, { sample, sampleVersion, s });
+            stretchRenderer.request (raw.id, { sample, sampleVersion, s });
         }
     }
 
@@ -2713,8 +2763,9 @@ void NeuroMPCProcessor::refreshStretch()
                     voiceSlices.push_back (n - 1);
         }
 
-        for (const auto& s : slices.getSlices())
+        for (const auto& raw : slices.getSlices())
         {
+            const auto s = neuro::withTempoLock (raw, lock); // variants stack on top of the tempo-locked length and Transpose
             const auto base = neuro::keyShiftEligible (s, keyAll) ? keyShift : 0;
             std::vector<int> extras;
 
@@ -2832,6 +2883,16 @@ void NeuroMPCProcessor::processBackgroundResults()
             else if (const auto key = getBestKeyEstimate())
                 setSongKey (*key);
         }
+    }
+
+    // Tempo Lock: follow the song tempo. ratio = native / host keeps a loop's musical length (clamped to the stretch
+    // range); 1 while unlocked or when the native tempo is unknown. variantSignature() below picks up any change.
+    {
+        const auto native = sampleNativeTempo.load();
+        const auto host = lastHostBpm.load();
+        const auto ratio = tempoLockParam->load() > 0.5f && native > 0.0 && host > 0.0
+                               ? (float) juce::jlimit (0.25, 4.0, native / host) : 1.0f;
+        tempoFollowRatio.store (ratio);
     }
 
     // Variant renders depend on analysis (which slices are musical/tonal), the key change and the Chord-Lock mode.

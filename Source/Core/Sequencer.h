@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NoteTracker.h"
+#include "PadBank.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -59,7 +60,7 @@ struct SeqLane
 {
     static constexpr int maxSteps = 64;
 
-    int note = 36;             // MIDI note the lane plays (pads mode: the pad on that note)
+    int note = PadBank::baseNote; // MIDI note the lane plays (pads mode: the pad on that note)
     int drumClass = -1;        // kit piece this lane represents (timbre targets stay within it); -1 = any
     int length = 16;           // steps; lanes may differ (polymeter)
     bool mute = false;
@@ -91,7 +92,7 @@ struct SeqPattern
     SeqPattern()
     {
         for (int i = 0; i < maxLanes; ++i)
-            lanes[(size_t) i].note = 36 + i; // lane n -> pad n
+            lanes[(size_t) i].note = PadBank::baseNote + i; // lane n -> pad n
     }
 
     bool isEmpty() const noexcept

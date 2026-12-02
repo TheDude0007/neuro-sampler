@@ -177,6 +177,10 @@ void VoiceEngine::playSlice (int index, int noteTag, float level, float pitchOff
         return;
 
     const auto& slice = slices.getSlices()[(size_t) index];
+    // Tempo Lock overlay: the slice follows the song tempo, and the global Transpose is a keep-length (pitch-only) shift
+    // baked into the render. The render pipeline keys on this same effective slice, so lookups below match.
+    const auto effective = neuro::withTempoLock (slice, params.tempoLock);
+    const auto lockedTranspose = params.tempoLock.on ? params.tempoLock.transpose : 0.0f;
     // Clamp to the buffer: the slice set may briefly belong to a previous sample during a swap.
     auto start = juce::jlimit<int64_t> (0, sample.length(), slice.startSample);
     auto end   = juce::jlimit<int64_t> (0, sample.length(), slice.endSample);
@@ -187,7 +191,9 @@ void VoiceEngine::playSlice (int index, int noteTag, float level, float pitchOff
     const auto* src = &sample.buffer;
     const auto displayOffset = start;
     auto displayScale = 1.0;
-    auto pitch = (double) slice.pitchSemitones + pitchOffset; // slice pitch is resampled unless a keep-length render is used
+    // Slice pitch resamples unless a keep-length render is used; the locked Transpose is added here and removed again
+    // below once its keep-length render is in hand (it resamples only while that render is still pending).
+    auto pitch = (double) slice.pitchSemitones + pitchOffset + (double) lockedTranspose;
     const auto keyShift = ! chordVoice && params.keyShift != 0 && keyShiftEligible (slice, params.keyShiftAll) ? params.keyShift : 0;
     auto extraShift = (float) keyShift + voiceShift; // key change + Chord-Lock (or a chord voice), on top of the slice's own pitch
 
@@ -199,17 +205,17 @@ void VoiceEngine::playSlice (int index, int noteTag, float level, float pitchOff
     const auto extraRendered = chordVoice ? (params.chordKeepLength ? (int) std::lround (voiceShift) : 0)
                                           : (params.keyShiftKeepLength ? keyShift : 0)
                                                 + (params.chordMode == 2 ? (int) std::lround (extraShift - (float) keyShift) : 0);
-    const auto useRender = slice.needsRender() || extraRendered != 0;
+    const auto useRender = effective.needsRender() || extraRendered != 0;
 
     if (bank != nullptr && useRender)
     {
-        if (const auto* entry = bank->find (slice, extraRendered); entry != nullptr && entry->audio->getNumSamples() >= 2)
+        if (const auto* entry = bank->find (effective, extraRendered); entry != nullptr && entry->audio->getNumSamples() >= 2)
         {
             src = entry->audio.get();
             start = 0;
             end = src->getNumSamples();
-            displayScale = 1.0 / slice.timeStretchRatio;
-            pitch -= slice.renderedPitch(); // already in the render
+            displayScale = 1.0 / effective.timeStretchRatio;
+            pitch -= effective.renderedPitch(); // the slice's own keep-length pitch plus the locked Transpose: already in the render
             extraShift -= (float) extraRendered;
         }
     }
