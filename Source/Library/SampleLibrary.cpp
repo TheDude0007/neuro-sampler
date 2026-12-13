@@ -1,4 +1,5 @@
 #include "SampleLibrary.h"
+#include "KeyBank.h"
 
 namespace neuro
 {
@@ -110,6 +111,7 @@ void SampleLibrary::rescanIfStale()
 void SampleLibrary::run()
 {
     const auto snapshot = getSections();
+    const auto bank = KeyBank::loadIndex(); // keys and types the Key Bank analysed from audio
     std::vector<LibraryEntry> found;
     scanCount = 0;
 
@@ -140,6 +142,18 @@ void SampleLibrary::run()
 
                 e.pack = folders.empty() ? root.getFileName() : juce::String (folders.front());
                 e.info = classifySample (e.name.toStdString(), folders);
+
+                if (const auto it = bank.find (e.path); it != bank.end())
+                {
+                    const auto& k = it->second.key;
+                    e.info.keyPc = k.kind == BankKey::Kind::none ? -1 : k.pc;
+                    e.info.keyNamed = k.kind == BankKey::Kind::key;
+                    e.info.minor = k.kind == BankKey::Kind::key && k.minor;
+                    e.info.keyGuess = k.guess;
+
+                    if (it->second.type != SampleType::other)
+                        e.info.type = it->second.type;
+                }
                 e.searchText = f.getRelativePathFrom (root).toLowerCase();
                 e.section = (int) s;
                 found.push_back (std::move (e));
@@ -162,11 +176,13 @@ void SampleLibrary::run()
     ++version;
 }
 
-std::vector<LibraryEntry> SampleLibrary::query (int section, int type, const juce::String& text, const juce::String& pack, size_t limit) const
+std::vector<LibraryEntry> SampleLibrary::query (int section, int type, const juce::String& text, const juce::String& pack, size_t limit,
+                                                const LibraryKeyFilter& key) const
 {
     const auto words = juce::StringArray::fromTokens (text.toLowerCase(), " ", "\"");
     std::vector<LibraryEntry> out;
     const std::scoped_lock l (lock);
+    const auto isBank = section >= 0 && section < (int) sections.size() && sections[(size_t) section].name == KeyBank::sectionName;
 
     for (const auto& e : entries)
     {
@@ -179,6 +195,9 @@ std::vector<LibraryEntry> SampleLibrary::query (int section, int type, const juc
             continue;
 
         if (pack.isNotEmpty() && e.pack != pack)
+            continue;
+
+        if (! key.matches (e.info))
             continue;
 
         bool all = true;
@@ -198,6 +217,10 @@ std::vector<LibraryEntry> SampleLibrary::query (int section, int type, const juc
         if (out.size() >= limit)
             break;
     }
+
+    if (isBank) // entries are in name order already: a stable sort groups them by key
+        std::stable_sort (out.begin(), out.end(), [] (const auto& a, const auto& b)
+                          { return bankGroupOrder (bankKeyOf (a.info)) < bankGroupOrder (bankKeyOf (b.info)); });
 
     return out;
 }
@@ -279,7 +302,7 @@ void SampleLibrary::loadConfig()
         sections.push_back ({ "Drums", {} });
 }
 
-// One line per entry: section, type, bpm, key, minor, pack, path (tab-separated; root-relative search text is rebuilt).
+// One line per entry: section, type, bpm, key, minor, pack, path, search text, key has mode, key is a guess (tab-separated).
 void SampleLibrary::saveCache() const
 {
     juce::MemoryOutputStream out;
@@ -288,7 +311,7 @@ void SampleLibrary::saveCache() const
 
         for (const auto& e : entries)
             out << e.section << '\t' << (int) e.info.type << '\t' << e.info.bpm << '\t' << e.info.keyPc << '\t' << (e.info.minor ? 1 : 0)
-                << '\t' << e.pack << '\t' << e.path << '\t' << e.searchText << '\n';
+                << '\t' << e.pack << '\t' << e.path << '\t' << e.searchText << '\t' << (e.info.keyNamed ? 1 : 0) << '\t' << (e.info.keyGuess ? 1 : 0) << '\n';
     }
 
     folder().createDirectory();
@@ -317,6 +340,8 @@ void SampleLibrary::loadCache()
         e.path = f[6];
         e.name = juce::File (e.path).getFileNameWithoutExtension();
         e.searchText = f[7];
+        e.info.keyNamed = f.size() > 8 ? f[8].getIntValue() != 0 : e.info.keyPc >= 0; // older caches: assume a named key
+        e.info.keyGuess = f.size() > 9 && f[9].getIntValue() != 0;
         entries.push_back (std::move (e));
     }
 }

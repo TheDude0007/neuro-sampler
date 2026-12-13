@@ -1,12 +1,15 @@
 #pragma once
 
+#include "../Library/KeyBank.h"
 #include "../Library/SampleLibrary.h"
 #include "../PluginProcessor.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 // The sample library browser (opens over the waveform). Search your own folders by type, pack, name, BPM and key;
 // click to preview, double-click to load, build a 16-pad kit from one-shots (or let Auto kit pick one).
+// Drop audio files or folders on it (any number): the Key Bank analyses each one and files it by key.
 class LibraryPanel : public juce::Component,
+                     public juce::FileDragAndDropTarget,
                      private juce::ListBoxModel,
                      private juce::Timer
 {
@@ -15,7 +18,8 @@ public:
     {
         for (auto* c : std::initializer_list<juce::Component*> { &sectionBox, &addFolderButton, &addSectionButton, &rescanButton, &search, &typeBox,
                                                                  &packBox, &status, &list, &previewToggle, &loadButton, &addToKitButton, &stopButton,
-                                                                 &kitTitle, &autoKitButton, &samePackToggle, &kitToPadsButton, &clearKitButton, &closeButton })
+                                                                 &kitTitle, &autoKitButton, &samePackToggle, &kitToPadsButton, &clearKitButton, &closeButton,
+                                                                 &addFilesButton, &keyBox, &fitsToggle, &bankHint })
             addAndMakeVisible (c);
 
         for (auto& slot : slots)
@@ -33,6 +37,39 @@ public:
             typeBox.addItem (neuro::sampleTypeNames[t], 10 + t);
         typeBox.setSelectedId (1, juce::dontSendNotification);
         typeBox.onChange = [this] { refresh(); };
+
+        keyBox.addItem ("All keys", 1);
+        keyBox.addSectionHeading ("Keys");
+        for (int pc = 0; pc < 12; ++pc)
+            for (int minor = 0; minor < 2; ++minor)
+                keyBox.addItem (juce::String (neuro::pitchClassName (pc)) + (minor ? " minor" : " major"), 100 + pc * 2 + minor);
+        keyBox.addSectionHeading ("Single notes (808s, stabs, tuned one-shots)");
+        for (int pc = 0; pc < 12; ++pc)
+            keyBox.addItem (juce::String (neuro::pitchClassName (pc)) + " note", 200 + pc);
+        keyBox.addSeparator();
+        keyBox.addItem ("No key (drums, noise)", 300);
+        keyBox.setSelectedId (1, juce::dontSendNotification);
+        keyBox.setTooltip ("Show only samples in this key (works in every section; the Key Bank analyses the audio)");
+        keyBox.onChange = [this] { refresh(); };
+        fitsToggle.setTooltip ("With a key chosen: also its relative major/minor and the single notes in its scale - everything that fits");
+        fitsToggle.onClick = [this] { refresh(); };
+        addFilesButton.setTooltip ("Add audio files or folders to the Key Bank: each is analysed for its key and copied into ~/Music/NEURO MPC/Key Bank/<key>");
+        addFilesButton.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Add samples to the Key Bank", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::canSelectDirectories | juce::FileBrowserComponent::canSelectMultipleItems,
+                                  [this] (const juce::FileChooser& fc)
+                                  {
+                                      juce::StringArray paths;
+                                      for (const auto& f : fc.getResults())
+                                          paths.add (f.getFullPathName());
+                                      importToBank (paths);
+                                  });
+        };
+        bankHint.setText ("Drop audio files or folders here (any number): each is analysed and filed by key in the Key Bank", juce::dontSendNotification);
+        bankHint.setFont (juce::FontOptions (11.0f));
+        bankHint.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.5f));
         packBox.onChange = [this] { refresh(); };
         sectionBox.onChange = [this] { packsShownFor = -1; refresh(); };
 
@@ -116,6 +153,29 @@ public:
 
     std::function<void()> onClose, onLoaded;
 
+    // ---- Key Bank drops ----
+    bool isInterestedInFileDrag (const juce::StringArray& files) override
+    {
+        for (const auto& f : files)
+            if (juce::File (f).isDirectory() || neuro::SampleLibrary::isAudioFile (juce::File (f)))
+                return true;
+        return false;
+    }
+
+    void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+    void filesDropped (const juce::StringArray& files, int, int) override { dragOver = false; repaint(); importToBank (files); }
+
+    void importToBank (const juce::StringArray& files)
+    {
+        if (files.isEmpty())
+            return;
+
+        bank->importFiles (files);
+        selectBankWhenReady = true;
+        updateStatus();
+    }
+
     void visibilityChanged() override
     {
         if (isVisible())
@@ -131,6 +191,12 @@ public:
         g.fillAll (juce::Colour (0xf0181a22));
         g.setColour (juce::Colours::white.withAlpha (0.15f));
         g.drawRect (getLocalBounds());
+
+        if (dragOver)
+        {
+            g.setColour (juce::Colour (0xffffe14a));
+            g.drawRect (getLocalBounds(), 3);
+        }
     }
 
     void resized() override
@@ -151,8 +217,18 @@ public:
         top.removeFromLeft (4);
         packBox.setBounds (top.removeFromLeft (200));
         top.removeFromLeft (6);
-        status.setBounds (top.removeFromRight (130));
+        status.setBounds (top.removeFromRight (150));
         search.setBounds (top);
+
+        r.removeFromTop (4);
+        auto bankRow = r.removeFromTop (22);
+        addFilesButton.setBounds (bankRow.removeFromLeft (70));
+        bankRow.removeFromLeft (4);
+        keyBox.setBounds (bankRow.removeFromLeft (130));
+        bankRow.removeFromLeft (4);
+        fitsToggle.setBounds (bankRow.removeFromLeft (80));
+        bankRow.removeFromLeft (6);
+        bankHint.setBounds (bankRow);
 
         r.removeFromTop (6);
         auto right = r.removeFromRight (juce::jmin (330, r.getWidth() / 3));
@@ -198,11 +274,20 @@ public:
         g.setFont (juce::FontOptions (12.0f));
         g.setColour (juce::Colour (0xffffe14a).withAlpha (0.85f));
         g.drawText (neuro::sampleTypeNames[(int) e.info.type], r.removeFromLeft (84), juce::Justification::centredLeft);
+        const auto key = neuro::bankKeyOf (e.info);
+
+        // Key Bank: a line where one key's group ends and the next begins.
+        if (row > 0 && bankSectionShown && neuro::bankGroupOrder (neuro::bankKeyOf (results[(size_t) row - 1].info)) != neuro::bankGroupOrder (key))
+        {
+            g.setColour (juce::Colour (0xffffe14a).withAlpha (0.5f));
+            g.fillRect (0, 0, width, 1);
+        }
+
         auto meta = juce::String();
-        if (e.info.bpm > 0) meta << e.info.bpm << " bpm ";
-        if (e.info.keyPc >= 0) meta << neuro::pitchClassName (e.info.keyPc) << (e.info.minor ? "m" : "");
+        if (e.info.bpm > 0) meta << e.info.bpm << " bpm  ";
+        if (key.kind != neuro::BankKey::Kind::none) meta << juce::String (neuro::bankGroupName (key)) << (key.guess ? "?" : "");
         g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawText (meta, r.removeFromRight (90), juce::Justification::centredRight);
+        g.drawText (meta, r.removeFromRight (130), juce::Justification::centredRight);
         g.drawText (e.pack, r.removeFromRight (juce::jmin (260, r.getWidth() / 3)), juce::Justification::centredLeft, true);
         g.setColour (juce::Colours::white);
         g.drawText (e.name, r, juce::Justification::centredLeft, true);
@@ -222,6 +307,12 @@ public:
 private:
     NeuroMPCProcessor& proc;
     juce::SharedResourcePointer<neuro::SampleLibrary> library;
+    juce::SharedResourcePointer<neuro::KeyBank> bank;
+    juce::ComboBox keyBox;
+    juce::ToggleButton fitsToggle { "Fits key" };
+    juce::TextButton addFilesButton { "+ Files" };
+    juce::Label bankHint;
+    bool dragOver = false, selectBankWhenReady = false, bankSectionShown = false;
     juce::ComboBox sectionBox, typeBox, packBox;
     juce::TextButton addFolderButton { "+ Folder" }, addSectionButton { "+ Section" }, rescanButton { "Rescan" };
     juce::TextEditor search;
@@ -271,14 +362,33 @@ private:
         }
 
         const auto pack = packBox.getSelectedId() > 1 ? packBox.getText() : juce::String();
-        results = library->query (currentSection(), currentType(), search.getText(), pack);
+        const auto sections = library->getSections();
+        bankSectionShown = currentSection() < (int) sections.size() && sections[(size_t) currentSection()].name == neuro::KeyBank::sectionName;
+        results = library->query (currentSection(), currentType(), search.getText(), pack, 1000000, currentKeyFilter());
         list.updateContent();
         list.repaint();
         updateStatus();
     }
 
+    neuro::LibraryKeyFilter currentKeyFilter() const
+    {
+        neuro::LibraryKeyFilter f;
+        const auto id = keyBox.getSelectedId();
+        f.any = id <= 1;
+        if (id >= 100 && id < 124) f.key = { neuro::BankKey::Kind::key, (id - 100) / 2, (id - 100) % 2 == 1 };
+        else if (id >= 200 && id < 212) f.key = { neuro::BankKey::Kind::note, id - 200 };
+        f.fits = fitsToggle.getToggleState();
+        return f;
+    }
+
     void updateStatus()
     {
+        if (bank->isImporting())
+        {
+            status.setText ("Analysing " + juce::String (bank->getDone()) + " / " + juce::String (bank->getTotal()), juce::dontSendNotification);
+            return;
+        }
+
         const auto sections = library->getSections();
         const auto noFolders = currentSection() < (int) sections.size() && sections[(size_t) currentSection()].roots.isEmpty();
         status.setText (library->isScanning() ? "Indexing... " + juce::String (library->getScanCount())
@@ -294,6 +404,20 @@ private:
         if (shownVersion != library->getVersion())
         {
             rebuildSections();
+
+            // After a drop: show the Key Bank once its section exists and the rescan of it has finished.
+            if (selectBankWhenReady && ! bank->isImporting() && ! library->isScanning())
+            {
+                const auto sections = library->getSections();
+                for (size_t i = 0; i < sections.size(); ++i)
+                    if (sections[i].name == neuro::KeyBank::sectionName)
+                    {
+                        sectionBox.setSelectedId ((int) i + 1, juce::dontSendNotification);
+                        packsShownFor = -1;
+                        selectBankWhenReady = false;
+                    }
+            }
+
             refresh();
             shownVersion = library->getVersion();
         }

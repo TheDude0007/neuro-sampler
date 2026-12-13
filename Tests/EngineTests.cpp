@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h> // run loop pumping: CoreMIDI device notifications
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Library/KeyBank.h"
 #include "Core/TransientDetector.h"
 #include "Core/DrumNMF.h"
 
@@ -1898,6 +1899,50 @@ int main()
         CHECK (std::abs (midiOf (x, 1024, 4096) - 57.0) < 0.1);
         lib.getSample()->file.deleteFile();
         for (auto* f : { &a, &b, &c }) f->deleteFile();
+    }
+
+    // ---- v1.15 Key Bank: many files dropped -> analysed in parallel, copied into key folders, originals untouched ----
+    {
+        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neuro_keybank_test");
+        tmp.deleteRecursively();
+        const auto src = tmp.getChildFile ("drop"), sub = src.getChildFile ("more");
+        sub.createDirectory();
+        const auto bankDir = tmp.getChildFile ("bank");
+        const auto indexTsv = tmp.getChildFile ("index.tsv");
+
+        // 1000 files: 500 single tones on A (110 Hz, filed "A note"), 500 named in E minor, two different "dup.wav", one non-audio file.
+        juce::StringArray dropped;
+        for (int i = 0; i < 500; ++i)
+            writeToneWav (src.getChildFile ("tone " + juce::String (i) + ".wav"), 110.0, 0.4);
+        for (int i = 0; i < 499; ++i)
+            writeToneWav (sub.getChildFile ("Lead " + juce::String (i) + " 90 BPM E Min.wav"), 330.0, 0.4);
+        writeToneWav (src.getChildFile ("dup.wav"), 110.0, 0.4);
+        writeToneWav (sub.getChildFile ("dup.wav"), 110.0, 0.6); // same name, a different file
+        src.getChildFile ("notes.txt").replaceWithText ("not audio");
+        dropped.add (src.getFullPathName());
+
+        neuro::KeyBank kb;
+        kb.setLocationForTest (bankDir, indexTsv);
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        kb.importFiles (dropped);
+        CHECK (kb.waitForImport (60000));
+        std::printf ("  key bank: %d/%d files in %.0f ms, %d failed\n", kb.getDone(), kb.getTotal(), juce::Time::getMillisecondCounterHiRes() - start, kb.getFailed());
+        CHECK (kb.getTotal() == 1001 && kb.getDone() == 1001 && kb.getFailed() == 0);
+        CHECK (bankDir.getChildFile ("A note").getNumberOfChildFiles (juce::File::findFiles) == 502);
+        CHECK (bankDir.getChildFile ("E minor").getNumberOfChildFiles (juce::File::findFiles) == 499);
+        CHECK (bankDir.getChildFile ("A note/dup.wav").existsAsFile() && bankDir.getChildFile ("A note/dup (2).wav").existsAsFile());
+        CHECK (src.getChildFile ("tone 0.wav").existsAsFile());   // originals stay
+
+        juce::StringArray lines;
+        lines.addLines (indexTsv.loadFileAsString());
+        lines.removeEmptyStrings();
+        CHECK (lines.size() == 1001);
+
+        // The same drop again: nothing is duplicated.
+        kb.importFiles (dropped);
+        CHECK (kb.waitForImport (60000));
+        CHECK (bankDir.getChildFile ("A note").getNumberOfChildFiles (juce::File::findFiles) == 502);
+        tmp.deleteRecursively();
     }
 
     // ---- Separate drums (NMF): simultaneous hits -> both lanes; isolated stems on their own outputs; stems sum back ----

@@ -2,6 +2,9 @@
 
 **Library** (top bar) opens a browser over the waveform. It indexes your own sample folders where they are. Nothing is copied or uploaded, so commercial packs stay on your Mac.
 
+## Key Bank (v1.15)
+Drop files or folders on the panel to analyse them by key and file them in the **Key Bank** section. The **key filter** works in every section. See [KEY_BANK.md](KEY_BANK.md).
+
 ## Sections and folders
 - A library has **sections** (for example Drums, Melodies, Vocals). Each section indexes one or more folders, including every subfolder.
 - **+ Folder** adds a folder to the current section. **+ Section** creates a new section. **Rescan** indexes everything again.

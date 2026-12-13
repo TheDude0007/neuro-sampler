@@ -1780,8 +1780,18 @@ void NeuroMPCEditor::refreshPresets()
 
 void NeuroMPCEditor::filesDropped (const juce::StringArray& files, int, int)
 {
-    if (! files.isEmpty())
+    // One audio file: load it to slice and play. Several files, or a folder: into the Key Bank, analysed and filed by key.
+    if (files.size() == 1 && ! juce::File (files[0]).isDirectory())
+    {
         load (juce::File (files[0]));
+        return;
+    }
+
+    if (! files.isEmpty())
+    {
+        showLibrary (true);
+        libraryPanel.importToBank (files);
+    }
 }
 
 void NeuroMPCEditor::showKeyMenu()

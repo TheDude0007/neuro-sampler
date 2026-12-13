@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.15.0 (2026-12-13): Key Bank
+- **Key Bank:** drop any number of audio files or folders (1,000+) on the Library panel, or several files on the plugin. Each one is analysed for its key and copied into `~/Music/NEURO MPC/Key Bank/<key>/` (`C minor`, `G note`, `No key` ...). The originals stay where they are.
+  - The key comes from the name first (`Bmin`), then one clear note (808s, stabs), then the audio key. Drums get no key. 808s are filed by note: 94% right on named 808s with the name hidden.
+  - The work runs in parallel in the background: 1,000 real samples take about 13 s. Dropping the same file again adds nothing.
+  - The Key Bank is a library section, grouped by key, so preview, load and kit building all work on it.
+- **Key filter** in the library, for every section: any key, any note, or No key. **Fits key** also shows the relative major/minor and the notes in the scale.
+- **+ Files** button in the library panel.
+- Tests updated for the C-2 base note from v1.14.
+- See Documentation/KEY_BANK.md.
+
 ## 1.14.0 (2026-12-02): Tempo Lock, C-2 base note, gapless kits
 - **Tempo Lock** (toggle in the selectors row, **on by default**):
   - **On:** sample length follows the song tempo, and the **Transpose** knob re-pitches the sample *without* changing its speed — it stays locked to the song's tempo. Tempo-follow only engages when the sample's native BPM is actually known (from file metadata or the file name), so one-shots and tones are never warped.

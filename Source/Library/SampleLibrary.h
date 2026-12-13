@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Core/KeyBank.h"
 #include "../Core/SampleCategory.h"
 #include <juce_core/juce_core.h>
 #include <atomic>
@@ -23,6 +24,37 @@ struct LibrarySection
 {
     juce::String name;
     juce::StringArray roots;
+};
+
+// A sample's key as the Key Bank groups it: a key with its mode, a single note, or none.
+inline BankKey bankKeyOf (const SampleInfo& i) noexcept
+{
+    if (i.keyPc < 0)
+        return {};
+
+    return { i.keyNamed ? BankKey::Kind::key : BankKey::Kind::note, i.keyPc, i.keyNamed && i.minor, i.keyGuess, BankKey::Source::audio };
+}
+
+// Key filter for query(): any key, exactly one group ("C minor", "A note", "No key"), or what fits a key (same key,
+// relative major/minor, notes in its scale).
+struct LibraryKeyFilter
+{
+    bool any = true;
+    BankKey key;        // kind none = "No key"
+    bool fits = false;  // with a key: everything that fits it
+
+    bool matches (const SampleInfo& info) const
+    {
+        if (any)
+            return true;
+
+        const auto k = bankKeyOf (info);
+
+        if (fits && key.kind == BankKey::Kind::key)
+            return bankKeyFits (k, key);
+
+        return k.kind == key.kind && (k.kind == BankKey::Kind::none || (k.pc == key.pc && k.minor == key.minor));
+    }
 };
 
 // Type filter values beyond the SampleType range.
@@ -49,9 +81,10 @@ public:
     int getVersion() const noexcept { return version.load(); } // changes whenever the index or sections change
     int size() const;
 
-    // Matches in name order. type: a SampleType, or libraryAllTypes / libraryOneShots / libraryLoops. Every word of text
-    // must appear in the path. pack: "" = any.
-    std::vector<LibraryEntry> query (int section, int type, const juce::String& text, const juce::String& pack, size_t limit = 1000000) const;
+    // Matches in name order (the Key Bank section: grouped by key, then name). type: a SampleType, or libraryAllTypes /
+    // libraryOneShots / libraryLoops. Every word of text must appear in the path. pack: "" = any.
+    std::vector<LibraryEntry> query (int section, int type, const juce::String& text, const juce::String& pack, size_t limit = 1000000,
+                                     const LibraryKeyFilter& key = {}) const;
     juce::StringArray getPacks (int section) const;
     // A random entry of that type (from `pack` when it has one), or nullopt.
     std::optional<LibraryEntry> pickRandom (int section, SampleType type, const juce::String& pack, std::mt19937& rng) const;

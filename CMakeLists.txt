@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(NEURO_MPC VERSION 1.14.0 LANGUAGES C CXX)
+project(NEURO_MPC VERSION 1.15.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,7 +60,8 @@ target_sources(NEURO_MPC PRIVATE
     Source/Audio/VoiceEngine.cpp
     Source/DSP/TimeStretch.cpp
     Source/UI/WaveformView.cpp
-    Source/Library/SampleLibrary.cpp)
+    Source/Library/SampleLibrary.cpp
+    Source/Library/KeyBank.cpp)
 
 target_include_directories(NEURO_MPC PRIVATE Source)
 
@@ -98,7 +99,8 @@ target_sources(neuro_engine_tests PRIVATE
     Source/Audio/VoiceEngine.cpp
     Source/DSP/TimeStretch.cpp
     Source/UI/WaveformView.cpp
-    Source/Library/SampleLibrary.cpp)
+    Source/Library/SampleLibrary.cpp
+    Source/Library/KeyBank.cpp)
 target_include_directories(neuro_engine_tests PRIVATE Source)
 target_compile_definitions(neuro_engine_tests PRIVATE
     JucePlugin_Name="Neuro Sampler Suite"
@@ -124,7 +126,8 @@ target_sources(neuro_field_test PRIVATE
     Source/Audio/VoiceEngine.cpp
     Source/DSP/TimeStretch.cpp
     Source/UI/WaveformView.cpp
-    Source/Library/SampleLibrary.cpp)
+    Source/Library/SampleLibrary.cpp
+    Source/Library/KeyBank.cpp)
 target_include_directories(neuro_field_test PRIVATE Source)
 target_compile_definitions(neuro_field_test PRIVATE
     JucePlugin_Name="Neuro Sampler Suite"

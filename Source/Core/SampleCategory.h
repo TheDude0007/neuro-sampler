@@ -32,6 +32,7 @@ struct SampleInfo
     int keyPc = -1; // pitch class of the key / note named in the file, or -1
     bool keyNamed = false; // keyPc is a key with its mode ("Bmin", "F# Maj", "G Minor"), not just a note in brackets
     bool minor = false;
+    bool keyGuess = false; // Key Bank: the key came from audio with weak evidence
 };
 
 namespace samplecat

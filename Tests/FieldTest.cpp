@@ -1,6 +1,7 @@
 // Field test (not part of ctest): real drum loops, KIT tab snapshot, and the installed VST3/AU hosted through JUCE.
 // Usage: neuro_field_test <outputDir> <loop.caf/wav>...
 #include "Core/TransientDetector.h"
+#include "Library/KeyBank.h"
 #include "PluginEditor.h"
 #include "Core/KeyFeatures.h"
 #include "Core/KeyDetector.h"
@@ -396,6 +397,56 @@ int main (int argc, char** argv)
     if (argc == 3 && juce::String (argv[1]) == "workflow") { workflow (argv[2], false); workflow (argv[2], true); return 0; }
     if (argc == 4 && juce::String (argv[1]) == "keyfeat") { keyFeatures (juce::File (argv[2]), juce::File (argv[3])); return 0; }
     if (argc == 3 && juce::String (argv[1]) == "keys") { keyBenchmark (juce::File (argv[2])); return 0; }
+    // keybank <bankDir> <file-or-folder>...: import into a scratch bank, then print how many landed in each key.
+    // notebench <file>...: one-shots whose name gives a note ("808 (C)"): does the audio alone find the same note?
+    if (argc >= 3 && juce::String (argv[1]) == "notebench")
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        int n = 0, right = 0, fifth = 0, none = 0;
+        for (int i = 2; i < argc; ++i)
+        {
+            const juce::File f (juce::String::fromUTF8 (argv[i]));
+            neuro::BankKey key;
+            neuro::SampleInfo info;
+            if (! neuro::KeyBank::analyse (f, formats, key, info) || info.keyPc < 0 || info.keyNamed || neuro::isLoopType (info.type))
+                continue;
+            const auto truth = info.keyPc;
+            // Again without the name's note: what does the audio say?
+            info.keyPc = -1;
+            std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
+            const auto len = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (60 * r->sampleRate));
+            const auto chs = (int) juce::jlimit (1u, 2u, r->numChannels);
+            juce::AudioBuffer<float> a (chs, len);
+            r->read (&a, 0, len, 0, true, chs > 1);
+            const auto k = neuro::decideBankKey (info, neuro::detectKey (a.getArrayOfReadPointers(), chs, len, r->sampleRate, 60.0),
+                                                 neuro::detectPitch (a.getArrayOfReadPointers(), chs, len, r->sampleRate, 25.0));
+            ++n;
+            if (k.kind == neuro::BankKey::Kind::none) ++none;
+            else if (k.pc == truth) ++right;
+            else if ((k.pc - truth + 12) % 12 == 7 || (truth - k.pc + 12) % 12 == 7) ++fifth;
+            else std::printf ("  miss: %s -> %s\n", f.getFileName().toRawUTF8(), neuro::bankGroupName (k).c_str());
+        }
+        std::printf ("%d named-note one-shots: %d right (%.0f%%), %d a fifth off, %d no key\n", n, right, n ? 100.0 * right / n : 0.0, fifth, none);
+        return 0;
+    }
+    if (argc >= 4 && juce::String (argv[1]) == "keybank")
+    {
+        const juce::File bankDir (argv[2]);
+        neuro::KeyBank kb;
+        kb.setLocationForTest (bankDir, bankDir.getChildFile ("index.tsv"));
+        juce::StringArray paths;
+        for (int i = 3; i < argc; ++i) paths.add (juce::String::fromUTF8 (argv[i]));
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        kb.importFiles (paths);
+        kb.waitForImport (3600000);
+        std::printf ("%d files, %d failed, %.1f s\n", kb.getDone(), kb.getFailed(), (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0);
+        for (const auto& f : kb.getFailedFiles())
+            std::printf ("  failed: %s\n", f.toRawUTF8());
+        for (const auto& d : bankDir.findChildFiles (juce::File::findDirectories, false))
+            std::printf ("  %-10s %d\n", d.getFileName().toRawUTF8(), d.getNumberOfChildFiles (juce::File::findFiles));
+        return 0;
+    }
     if (argc == 3 && juce::String (argv[1]) == "library") { librarySnapshot (juce::File (argv[2])); return 0; }
     if (argc == 5 && juce::String (argv[1]) == "tab")
     {

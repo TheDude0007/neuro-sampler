@@ -3,6 +3,7 @@
 #include "Core/MidiClock.h"
 #include "Core/NoteRepeat.h"
 #include "Core/ChordDetector.h"
+#include "Core/KeyBank.h"
 #include "Core/KeyDetector.h"
 #include "Core/MidiMap.h"
 #include "Core/PadBank.h"
@@ -304,7 +305,7 @@ static void padTests()
     SliceSet slices (10000);
     slices.grid (4);
     PadBank pads;
-    CHECK (pads.followSlices && pads[0].note == 36 && pads[63].note == 99);
+    CHECK (pads.followSlices && pads[0].note == 0 && pads[63].note == 63);
 
     pads.autoAssign (slices);
     CHECK (pads[0].sliceId == slices.getSlices()[0].id && pads[3].sliceId == slices.getSlices()[3].id && pads[4].sliceId == 0);
@@ -320,10 +321,10 @@ static void padTests()
     pads[5].gain = 0.5f;
     pads[5].chokeGroup = 2;
     pads.copy (5, 6);
-    CHECK (pads[6].sliceId == id && pads[6].gain == 0.5f && pads[6].chokeGroup == 2 && pads[6].note == 42);
-    CHECK (pads.duplicate (6) == 7 && pads[7].sliceId == id && pads[7].note == 43);
+    CHECK (pads[6].sliceId == id && pads[6].gain == 0.5f && pads[6].chokeGroup == 2 && pads[6].note == 6);
+    CHECK (pads.duplicate (6) == 7 && pads[7].sliceId == id && pads[7].note == 7);
     pads.clear (7);
-    CHECK (pads[7].sliceId == 0 && pads[7].note == 43 && pads[7].gain == 1.0f);
+    CHECK (pads[7].sliceId == 0 && pads[7].note == 7 && pads[7].gain == 1.0f);
 
     // Velocity response.
     PadPlay play;
@@ -742,15 +743,15 @@ static void sequencerTests()
 {
     using P = std::pair<int64_t, int>;
     SeqPattern pat;
-    CHECK (pat.isEmpty() && pat.lanes[0].note == 36 && pat.lanes[3].note == 39);
+    CHECK (pat.isEmpty() && pat.lanes[0].note == 0 && pat.lanes[3].note == 3);
 
     // Four on the floor (lane 1) + a step-3 snare (lane 2) in a 16-step bar.
     for (int i : { 0, 4, 8, 12 }) pat.lanes[0].steps[(size_t) i].on = true;
     pat.lanes[1].steps[2].on = true;
     auto ev = runSeq (pat, {}, 96000 * 2);
     auto on = seqOns (ev);
-    CHECK ((std::vector<P> (on.begin(), on.begin() + 5) == std::vector<P> { { 0, 36 }, { 12000, 37 }, { 24000, 36 }, { 48000, 36 }, { 72000, 36 } }));
-    CHECK (on.size() == 10 && on[5] == P (96000, 36) && seqBalanced (ev));
+    CHECK ((std::vector<P> (on.begin(), on.begin() + 5) == std::vector<P> { { 0, 0 }, { 12000, 1 }, { 24000, 0 }, { 48000, 0 }, { 72000, 0 } }));
+    CHECK (on.size() == 10 && on[5] == P (96000, 0) && seqBalanced (ev));
     CHECK (ev[1].sample == 3000 && ev[1].velocity == 0.0f); // gate 50%
 
     // Step attributes: velocity, gate, pitch, ratchet, microtiming (late and early), swing.
@@ -783,7 +784,7 @@ static void sequencerTests()
         p.lanes[1].length = 4;
         p.lanes[0].steps[0].on = p.lanes[1].steps[0].on = true;
         std::vector<int64_t> a, b;
-        for (auto& [t, n] : seqOns (runSeq (p, {}, 6000 * 13))) (n == 36 ? a : b).push_back (t / 6000);
+        for (auto& [t, n] : seqOns (runSeq (p, {}, 6000 * 13))) (n == 0 ? a : b).push_back (t / 6000);
         CHECK ((a == std::vector<int64_t> { 0, 3, 6, 9, 12 } && b == std::vector<int64_t> { 0, 4, 8, 12 }));
     }
 
@@ -855,10 +856,10 @@ static void advancedSequencingTests()
         p.lanes[2].steps[0] = { true }; p.lanes[2].steps[0].condition = SeqCondition::first;
         p.lanes[3].steps[0] = { true }; p.lanes[3].steps[0].condition = SeqCondition::notFirst;
         auto on = runBank ({ p }, {}, {}, 20);
-        CHECK ((stepsOf (on, 36) == std::vector<int> { 0, 8, 16 }));
-        CHECK ((stepsOf (on, 37) == std::vector<int> { 4, 12 }));
-        CHECK ((stepsOf (on, 38) == std::vector<int> { 0 }));
-        CHECK ((stepsOf (on, 39) == std::vector<int> { 4, 8, 12, 16 }));
+        CHECK ((stepsOf (on, 0) == std::vector<int> { 0, 8, 16 }));
+        CHECK ((stepsOf (on, 1) == std::vector<int> { 4, 12 }));
+        CHECK ((stepsOf (on, 2) == std::vector<int> { 0 }));
+        CHECK ((stepsOf (on, 3) == std::vector<int> { 4, 8, 12, 16 }));
         CHECK (describe (p.lanes[0].steps[0]) == "1:2");
     }
 
@@ -869,7 +870,7 @@ static void advancedSequencingTests()
         p.lanes[1].steps[0] = { true }; p.lanes[1].steps[0].condition = SeqCondition::notFill;
         SeqTiming fill;
         fill.fill = true;
-        CHECK (stepsOf (runBank ({ p }, {}, {}, 16), 36).empty() && stepsOf (runBank ({ p }, {}, fill, 16), 36).size() == 1);
+        CHECK (stepsOf (runBank ({ p }, {}, {}, 16), 0).empty() && stepsOf (runBank ({ p }, {}, fill, 16), 0).size() == 1);
         CHECK (stepsOf (runBank ({ p }, {}, fill, 16), 37).empty());
 
         SeqPattern q;
@@ -1464,6 +1465,63 @@ static void sampleCategoryTests()
     CHECK (spelled.keyPc == 6 && ! spelled.minor && spelled.bpm == 140);
 }
 
+// v1.15 Key Bank: which key a sample is filed under (name, then one clear note, then the audio key) and what fits.
+static void keyBankTests()
+{
+    using K = BankKey::Kind;
+    auto decide = [] (const char* name, const std::vector<float>& x)
+    {
+        const float* ch[] = { x.data() };
+        return decideBankKey (classifySample (name, {}), detectKey (ch, 1, (int64_t) x.size(), sr), detectPitch (ch, 1, (int64_t) x.size(), sr));
+    };
+
+    const auto prog = sequence ({ { 57, 60, 64 }, { 62, 65, 69 }, { 64, 68, 71 }, { 57, 60, 64 } }, 1.0); // A minor i-iv-V-i
+    const auto aMinor = decide ("loop 3", prog);
+    {
+        const float* ch[] = { prog.data() };
+        const auto pe = detectPitch (ch, 1, (int64_t) prog.size(), sr);
+        std::printf ("  key bank: progression -> %s (pitch %s conf %.2f ambiguous %d)\n", bankGroupName (aMinor).c_str(), statusName (pe.status), pe.confidence, (int) pe.ambiguous);
+    }
+    CHECK (aMinor.kind == K::key && aMinor.pc == 9 && aMinor.minor && aMinor.source == BankKey::Source::audio && ! aMinor.guess);
+    CHECK (bankGroupName (aMinor) == "A minor");
+
+    // A key in the name wins over the audio (the name is right far more often).
+    const auto named = decide ("Dark Keys 140 BPM F#min", prog);
+    CHECK (named.kind == K::key && named.pc == 6 && named.minor && named.source == BankKey::Source::name);
+
+    // One clear note (an 808, a stab) is filed under its note.
+    const auto bass = decide ("808 long", tones ({ 43.0 }, 1.5)); // G2
+    std::printf ("  key bank: 808 G2 -> %s\n", bankGroupName (bass).c_str());
+    CHECK (bass.kind == K::note && bass.pc == 7 && bankGroupName (bass) == "G note");
+
+    // A note in brackets when the audio isn't one clear note.
+    const auto bracket = decide ("808_TOLIVERSPINZ (C)", std::vector<float> ((size_t) sr, 0.0f));
+    CHECK (bracket.kind == K::note && bracket.pc == 0 && bracket.source == BankKey::Source::name);
+
+    // Unpitched drums never get a key from audio: noise "hats" have none, even if the chroma looks like something.
+    std::vector<float> noise ((size_t) sr);
+    std::mt19937 rng (5);
+    std::uniform_real_distribution<float> u (-0.3f, 0.3f);
+    for (auto& v : noise) v = u (rng);
+    CHECK (decide ("HH_09", noise).kind == K::none);
+    CHECK (decide ("Drum Loop 4", noise).kind == K::none);             // a drum loop with no clear key
+    CHECK (bankGroupName (decide ("HH_09", noise)) == "No key");
+    CHECK (decide ("Closed Hat 01", prog).kind == K::none);          // a hat's audio is not trusted for a key...
+    CHECK (decide ("Hihat Loop 120 BPM Cmin", prog).kind == K::key);  // ...its name is
+
+    // Group order: C major, C minor, C note, C# major ... and No key last.
+    CHECK (bankGroupOrder ({ K::key, 0, false }) < bankGroupOrder ({ K::key, 0, true }));
+    CHECK (bankGroupOrder ({ K::note, 0 }) < bankGroupOrder ({ K::key, 1, false }));
+    CHECK (bankGroupOrder ({}) > bankGroupOrder ({ K::note, 11 }));
+
+    // What fits A minor: A minor, C major (relative), notes of A natural minor; not E minor, not F# or no key.
+    const BankKey am { K::key, 9, true };
+    CHECK (bankKeyFits ({ K::key, 9, true }, am) && bankKeyFits ({ K::key, 0, false }, am));
+    CHECK (! bankKeyFits ({ K::key, 4, true }, am) && ! bankKeyFits ({ K::key, 9, false }, am));
+    CHECK (bankKeyFits ({ K::note, 7 }, am) && bankKeyFits ({ K::note, 5 }, am) && ! bankKeyFits ({ K::note, 6 }, am));
+    CHECK (! bankKeyFits ({}, am));
+}
+
 // Theory brain: numerals, what comes next, progressions by mood, the user's library format.
 static void progressionTests()
 {
@@ -1524,6 +1582,7 @@ int main()
     noteRepeatTests();
     keyTests();
     chordTests();
+    keyBankTests();
     std::printf (failures == 0 ? "All core tests passed\n" : "%d failure(s)\n", failures);
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
