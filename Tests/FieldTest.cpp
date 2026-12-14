@@ -398,6 +398,33 @@ int main (int argc, char** argv)
     if (argc == 4 && juce::String (argv[1]) == "keyfeat") { keyFeatures (juce::File (argv[2]), juce::File (argv[3])); return 0; }
     if (argc == 3 && juce::String (argv[1]) == "keys") { keyBenchmark (juce::File (argv[2])); return 0; }
     // keybank <bankDir> <file-or-folder>...: import into a scratch bank, then print how many landed in each key.
+    // tempobench <file>...: loops with a BPM in the name: does the audio alone find it (Tempo Lock's loopTempo)?
+    if (argc >= 3 && juce::String (argv[1]) == "tempobench")
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        int n = 0, right = 0, octave = 0, none = 0, wrong = 0;
+        for (int i = 2; i < argc; ++i)
+        {
+            const juce::File f (juce::String::fromUTF8 (argv[i]));
+            const auto truth = neuro::classifySample (f.getFileNameWithoutExtension().toStdString(), {}).bpm;
+            std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
+            if (truth <= 0 || r == nullptr || r->lengthInSamples > 20 * 60 * r->sampleRate)
+                continue;
+            const auto chs = (int) juce::jlimit (1u, 2u, r->numChannels);
+            juce::AudioBuffer<float> a (chs, (int) r->lengthInSamples);
+            r->read (&a, 0, (int) r->lengthInSamples, 0, true, chs > 1);
+            const auto t = neuro::loopTempo (a.getArrayOfReadPointers(), chs, a.getNumSamples(), r->sampleRate);
+            ++n;
+            if (t <= 0.0) ++none;
+            else if (std::abs (neuro::tempoFollowRatioFor (t, truth) - 1.0) < 0.015 && std::abs (t / truth - 1.0) >= 0.015) ++octave; // in sync once folded
+            else if (std::abs (t / truth - 1.0) < 0.015) ++right;
+            else if (std::abs (t / truth - 2.0) < 0.03 || std::abs (t / truth - 0.5) < 0.015) ++octave;
+            else { ++wrong; std::printf ("  wrong: %s -> %.1f\n", f.getFileName().toRawUTF8(), t); }
+        }
+        std::printf ("%d named loops: %d right (%.0f%%), %d double/half (in sync once folded), %d wrong, %d left at own speed\n", n, right, n ? 100.0 * right / n : 0.0, octave, wrong, none);
+        return 0;
+    }
     // notebench <file>...: one-shots whose name gives a note ("808 (C)"): does the audio alone find the same note?
     if (argc >= 3 && juce::String (argv[1]) == "notebench")
     {

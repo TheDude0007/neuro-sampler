@@ -168,6 +168,8 @@ private:
 
     // Global pitch
     juce::Slider transpose, fineTune, bendRange, lfoDepth, lfoRate, lfoPhase;
+    juce::Label sampleBpm;  // the sample's own tempo that Tempo lock follows from; click to type it
+    void updateSampleBpm();
     juce::ToggleButton tempoLock { "Tempo lock" }; // on: follow song tempo, Transpose = pitch only; off: original speed, Transpose = varispeed
     juce::ComboBox keyMode, scale, scaleRoot, lfoShape, lfoSync;
     juce::ComboBox playKey;                   // Play In: move the musical slices to another key

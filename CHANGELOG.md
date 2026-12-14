@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.1 (2026-12-14): Loops follow the DAW tempo
+- **Fixed: loops didn't follow the DAW tempo** unless the file name or metadata said their BPM. Tempo Lock now **measures a loop's tempo from the audio** on load. It snaps to the tempo at which the file is exactly 1, 2, 4 ... 64 bars, so the loop doesn't drift against the song. One-shots, pads and tones still play at their own speed.
+- **The octave nearest the song is used:** a 70 BPM loop in a 140 BPM song plays at its own speed instead of being slowed to half. A measured tempo that is double or half the real one stays in sync.
+- **Sample BPM box** (next to Tempo lock): shows the sample's own tempo and where it came from (file tag, file name, measured, or typed). **Double-click to type the right tempo**; type 0 to stop following. A typed tempo is saved with the project.
+- Measured on 154 of your loops that have a BPM in the name, with the name hidden: 105 (68%) are in sync with the song automatically, 34 (22%) play at their own speed until you type their BPM, and 15 (10%) get a wrong tempo. A BPM in the file name is still used first and is always right.
+
 ## 1.15.0 (2026-12-13): Key Bank
 - **Key Bank:** drop any number of audio files or folders (1,000+) on the Library panel, or several files on the plugin. Each one is analysed for its key and copied into `~/Music/NEURO MPC/Key Bank/<key>/` (`C minor`, `G note`, `No key` ...). The originals stay where they are.
   - The key comes from the name first (`Bmin`), then one clear note (808s, stabs), then the audio key. Drums get no key. 808s are filed by note: 94% right on named 808s with the name hidden.

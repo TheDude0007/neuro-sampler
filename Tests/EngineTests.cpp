@@ -1901,6 +1901,79 @@ int main()
         for (auto* f : { &a, &b, &c }) f->deleteFile();
     }
 
+    // ---- v1.15.1 Tempo Lock follows the DAW for loops with no BPM in the name: tempo measured, snapped to bars ----
+    {
+        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory);
+        // 2 bars at 100 BPM (4.8 s): a click on every quarter, loud on the beat-1s.
+        auto writeClicks = [&] (const juce::File& f, double bpm, int beats)
+        {
+            const auto spb = rate * 60.0 / bpm;
+            juce::AudioBuffer<float> buf (1, (int) std::lround (spb * beats));
+            buf.clear();
+            juce::Random rng (9);
+            for (int b = 0; b < beats; ++b)
+                for (int i = 0; i < 600; ++i)
+                    buf.setSample (0, (int) std::lround (b * spb) + i, (b % 4 == 0 ? 0.9f : 0.5f) * (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-i / 120.0f));
+            f.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> out (f.createOutputStream().release());
+            if (auto w = wav.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (1).withBitsPerSample (24)))
+                w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+            return f;
+        };
+        const auto loopFile = writeClicks (tmp.getChildFile ("neuro groove.wav"), 100.0, 8);
+        const auto toneFile = writeToneWav (tmp.getChildFile ("neuro pad hit.wav"), 220.0, 2.2);
+
+        NeuroMPCProcessor tp;
+        MockPlayHead host;
+        host.bpm = 120.0;
+        tp.setPlayHead (&host);
+        tp.prepareToPlay (rate, block);
+        CHECK (tp.loadSample (toneFile, error));
+        std::printf ("  tempo: pad hit %.2f BPM (source %d)\n", tp.getSampleTempo(), (int) tp.getSampleTempoSource());
+        CHECK (tp.getSampleTempo() == 0.0);                                    // a tone is never warped
+
+        CHECK (tp.loadSample (loopFile, error));
+        std::printf ("  tempo: unnamed loop %.2f BPM (source %d)\n", tp.getSampleTempo(), (int) tp.getSampleTempoSource());
+        CHECK (std::abs (tp.getSampleTempo() - 100.0) < 0.01 && tp.getSampleTempoSource() == NeuroMPCProcessor::TempoSource::detected);
+
+        auto clicksAt = [] (const std::vector<float>& y)
+        {
+            std::vector<int> v;
+            for (size_t i = 0; i < y.size(); ++i)
+                if (std::abs (y[i]) > 0.2f && (v.empty() || (int) i - v.back() > 6000)) v.push_back ((int) i);
+            return v;
+        };
+        auto playAt = [&] (double bpm)
+        {
+            host.bpm = bpm;
+            capture (tp, 4, {});                       // the host tempo reaches the processor
+            tp.processBackgroundResults();
+            tp.waitForBackgroundWork (20000);          // stretched render ready
+            const auto y = capture (tp, (int) (6.5 * rate / block), { { 1, tp.getPads()[0].note, 1.0f } });
+            const auto c = clicksAt (y);
+            const auto spacing = c.size() >= 8 ? (c[7] - c[0]) / 7.0 : 0.0;
+            std::printf ("  tempo: song %.0f BPM -> ratio %.3f, %zu clicks, spacing %.0f samples (want %.0f)\n", bpm, tp.getTempoFollowRatio(), c.size(), spacing, rate * 60.0 / bpm);
+            return spacing;
+        };
+        setParam (tp, ParamIDs::attack, 0.0f);
+        setParam (tp, ParamIDs::playMode, 1.0f);       // one-shot: the whole loop plays out
+        CHECK (std::abs (playAt (120.0) - 24000.0) < 240.0);   // follows the song: quarter = 0.5 s
+        CHECK (std::abs (playAt (90.0) - 32000.0) < 320.0);    // and a tempo change in the DAW
+
+        tp.setSampleTempo (0.0);                                // typed 0: plays at its own speed
+        CHECK (std::abs (playAt (120.0) - 28800.0) < 288.0);
+        tp.setSampleTempo (100.0);
+        juce::MemoryBlock state;
+        tp.getStateInformation (state);
+        NeuroMPCProcessor restored;
+        restored.setStateInformation (state.getData(), (int) state.getSize());
+        CHECK (restored.getSampleTempoSource() == NeuroMPCProcessor::TempoSource::manual && std::abs (restored.getSampleTempo() - 100.0) < 0.01);
+        tp.setPlayHead (nullptr);
+        loopFile.deleteFile();
+        toneFile.deleteFile();
+    }
+
     // ---- v1.15 Key Bank: many files dropped -> analysed in parallel, copied into key folders, originals untouched ----
     {
         const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neuro_keybank_test");

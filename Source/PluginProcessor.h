@@ -235,6 +235,14 @@ public:
     // Converts exact-slice steps into timbre-map points, so the pattern re-orchestrates itself on any kit.
     int retargetPatternToTimbre (int patternIndex);
     double getLastHostBpm() const noexcept { return lastHostBpm.load(); }
+
+    // Tempo Lock: the loaded sample's own tempo (0 = unknown: it plays at its own speed) and where it came from.
+    enum class TempoSource { none, file, name, detected, manual };
+    double getSampleTempo() const noexcept { return sampleNativeTempo.load(); }
+    TempoSource getSampleTempoSource() const noexcept { return (TempoSource) sampleTempoSource.load(); }
+    // Typed by the user (0 = don't follow the song). Saved with the project.
+    void setSampleTempo (double bpm);
+    float getTempoFollowRatio() const noexcept { return tempoFollowRatio.load(); }
     uint16_t getHeldChord() const noexcept { return chordMaskAtomic.load(); } // Chord-Lock pitch classes (bit 0 = C)
     bool canRedoSeqPattern (int index) const { return ! seqRedo[(size_t) juce::jlimit (0, numSeqPatterns - 1, index)].empty(); }
     int getSelectedSeqPattern() const noexcept                  { return (int) seqPatternParam->load() - 1; }
@@ -411,6 +419,8 @@ private:
     // Tempo Lock: the loaded sample's native tempo (0 = unknown) and the current time-stretch factor that follows the
     // song tempo (1 = no follow). The message thread recomputes the factor; the audio thread reads it for each voice.
     std::atomic<double> sampleNativeTempo { 0.0 };
+    std::atomic<int> sampleTempoSource { 0 };
+    bool sampleTempoTyped = false; // message thread: setSampleTempo was used for this sample
     std::atomic<float> tempoFollowRatio { 1.0f };
     std::atomic<float>* tempoLockParam = nullptr;
     neuro::TempoLock currentTempoLock() const;

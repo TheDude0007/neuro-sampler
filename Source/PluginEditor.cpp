@@ -129,6 +129,22 @@ NeuroMPCEditor::NeuroMPCEditor (NeuroMPCProcessor& p) : AudioProcessorEditor (p)
         addAndMakeVisible (c);
 
     attachButton (tempoLock, ParamIDs::tempoLock);
+    addAndMakeVisible (sampleBpm);
+    sampleBpm.setComponentID ("nomap"); // a typed value, not a performance control
+    sampleBpm.setEditable (false, true, false); // double-click to type
+    sampleBpm.setJustificationType (juce::Justification::centred);
+    sampleBpm.setColour (juce::Label::outlineColourId, juce::Colours::white.withAlpha (0.25f));
+    sampleBpm.onEditorShow = [this]
+    {
+        if (auto* ed = sampleBpm.getCurrentTextEditor())
+            ed->setText (proc.getSampleTempo() > 0.0 ? juce::String (proc.getSampleTempo(), 2) : juce::String(), false);
+    };
+    sampleBpm.onTextChange = [this]
+    {
+        proc.setSampleTempo (sampleBpm.getText().retainCharacters ("0123456789.").getDoubleValue());
+        updateSampleBpm();
+    };
+    updateSampleBpm();
     tempoLock.setTooltip ("Tempo lock (on by default): the sample's length follows the song tempo, and the Transpose knob "
                           "re-pitches it without changing speed. Off: the sample plays at its original speed and Transpose "
                           "changes the speed with the pitch (varispeed).");
@@ -1778,6 +1794,25 @@ void NeuroMPCEditor::refreshPresets()
             presetBox.setSelectedId (i + 1, juce::dontSendNotification);
 }
 
+void NeuroMPCEditor::updateSampleBpm()
+{
+    if (sampleBpm.isBeingEdited())
+        return;
+
+    using S = NeuroMPCProcessor::TempoSource;
+    const auto bpm = proc.getSampleTempo();
+    const auto source = proc.getSampleTempoSource();
+    const auto text = bpm > 0.0 ? juce::String (bpm, std::abs (bpm - std::round (bpm)) < 0.05 ? 0 : 1) + " BPM" : juce::String ("-- BPM");
+    sampleBpm.setText (text, juce::dontSendNotification);
+    sampleBpm.setColour (juce::Label::textColourId, bpm > 0.0 ? juce::Colours::white : juce::Colours::white.withAlpha (0.45f));
+    const auto from = source == S::file ? "from the file's tempo tag" : source == S::name ? "from the file name"
+                    : source == S::detected ? "measured from the audio" : source == S::manual ? "typed by you" : "";
+    sampleBpm.setTooltip (bpm > 0.0 ? "The sample's own tempo (" + juce::String (from) + "). With Tempo lock on it is stretched to the song tempo ("
+                                          + juce::String (proc.getLastHostBpm(), 1) + " BPM). Double-click to type the right tempo; type 0 to stop following."
+                                    : juce::String ("No tempo: this sample plays at its own speed (one-shots, tones). Double-click to type its tempo "
+                                                    "and Tempo lock will stretch it to the song."));
+}
+
 void NeuroMPCEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     // One audio file: load it to slice and play. Several files, or a folder: into the Key Bank, analysed and filed by key.
@@ -2542,6 +2577,8 @@ void NeuroMPCEditor::jogMarker (int side, double delta)
 
 void NeuroMPCEditor::timerCallback()
 {
+    updateSampleBpm();
+
     if (jogAuditionAt > 0.0 && juce::Time::getMillisecondCounterHiRes() >= jogAuditionAt)
     {
         jogAuditionAt = 0.0;
@@ -3028,7 +3065,7 @@ void NeuroMPCEditor::resized()
 
     for (auto [box, width] : std::initializer_list<std::pair<juce::Component*, int>> { { &scaleRoot, 60 }, { &scale, 130 }, { &playKey, 116 },
                                                                                         { &keyMenu, 60 }, { &lfoShape, 100 }, { &lfoSync, 80 },
-                                                                                        { &tempoLock, 110 } })
+                                                                                        { &tempoLock, 110 }, { &sampleBpm, 80 } })
     {
         box->setBounds (selectors.removeFromLeft (width));
         selectors.removeFromLeft (6);

@@ -1420,17 +1420,32 @@ bool NeuroMPCProcessor::loadSample (const juce::File& file, juce::String& error)
         return false;
     }
 
-    // Native tempo for Tempo Lock's time-stretch: only when it is reliably known — the file's metadata, else a BPM named
-    // in the file. Arbitrary audio is never tempo-guessed here: a wrong estimate would silently warp one-shots and tones
-    // to the "wrong" speed. Unknown (0) leaves the sample at its own speed; the Transpose is still keep-length while locked.
+    // Native tempo for Tempo Lock: the file's metadata, else a BPM named in the file, else the loop's tempo measured
+    // from the audio (snapped to whole bars, so it doesn't drift against the song). One-shots, pads and tones measure
+    // as 0 and play at their own speed instead of being warped by a guess. The user can type over it (setSampleTempo).
     {
         double native = data->fileTempo;
+        auto source = native > 0.0 ? TempoSource::file : TempoSource::none;
 
         if (native <= 0.0)
             if (const auto info = neuro::classifySample (file.getFileNameWithoutExtension().toStdString(), {}); info.bpm > 0)
+            {
                 native = info.bpm;
+                source = TempoSource::name;
+            }
 
-        sampleNativeTempo.store (native >= 40.0 && native <= 300.0 ? native : 0.0);
+        if (native <= 0.0)
+            if (const auto info = neuro::classifySample (file.getFileNameWithoutExtension().toStdString(), {});
+                info.type > neuro::SampleType::tom) // named drum one-shots and 808s are never loops
+            {
+                native = neuro::loopTempo (data->buffer.getArrayOfReadPointers(), channels, length, data->sampleRate);
+                source = native > 0.0 ? TempoSource::detected : TempoSource::none;
+            }
+
+        const auto valid = native >= 40.0 && native <= 300.0;
+        sampleNativeTempo.store (valid ? native : 0.0);
+        sampleTempoSource.store ((int) (valid ? source : TempoSource::none));
+        sampleTempoTyped = false;
     }
 
     sample = data;
@@ -2600,6 +2615,14 @@ void NeuroMPCProcessor::auditionChordDegree (int degree, bool on)
     auditionNote (padNote (bank * neuro::padsPerBank + juce::jlimit (0, 7, degree)), on ? 0.85f : 0.0f);
 }
 
+void NeuroMPCProcessor::setSampleTempo (double bpm)
+{
+    const auto valid = bpm >= 40.0 && bpm <= 300.0;
+    sampleNativeTempo.store (valid ? bpm : 0.0);
+    sampleTempoSource.store ((int) (valid ? TempoSource::manual : TempoSource::none));
+    sampleTempoTyped = true; // the timer re-plans the renders for the new ratio
+}
+
 neuro::TempoLock NeuroMPCProcessor::currentTempoLock() const
 {
     neuro::TempoLock t;
@@ -2891,7 +2914,7 @@ void NeuroMPCProcessor::processBackgroundResults()
         const auto native = sampleNativeTempo.load();
         const auto host = lastHostBpm.load();
         const auto ratio = tempoLockParam->load() > 0.5f && native > 0.0 && host > 0.0
-                               ? (float) juce::jlimit (0.25, 4.0, native / host) : 1.0f;
+                               ? (float) neuro::tempoFollowRatioFor (native, host) : 1.0f;
         tempoFollowRatio.store (ratio);
     }
 
@@ -2977,6 +3000,9 @@ juce::ValueTree NeuroMPCProcessor::createStateTree() const
 
     juce::ValueTree sampleTree ("SAMPLE");
     sampleTree.setProperty ("path", sample != nullptr ? sample->file.getFullPathName() : missingSamplePath, nullptr);
+
+    if (sampleTempoTyped) // the user's own tempo for this sample (0 = don't follow the song)
+        sampleTree.setProperty ("bpm", sampleNativeTempo.load(), nullptr);
     root.appendChild (sampleTree, nullptr);
 
     juce::ValueTree sliceTree ("SLICES");
@@ -3305,6 +3331,10 @@ bool NeuroMPCProcessor::applyStateTree (juce::ValueTree root)
     }
 
     restoreSlicesFrom (root.getChildWithName ("SLICES"));
+
+    if (const auto saved = root.getChildWithName ("SAMPLE").getProperty ("bpm"); ! saved.isVoid())
+        setSampleTempo ((double) saved);
+
     return true;
 }
 
