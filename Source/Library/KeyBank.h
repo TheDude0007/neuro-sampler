@@ -53,6 +53,7 @@ public:
 
 private:
     void run() override;
+    void importQueue();
     juce::File importOne (const juce::File& source, juce::AudioFormatManager&);
     void saveIndex();
     juce::File folderNow() const;
@@ -60,6 +61,7 @@ private:
 
     mutable std::mutex lock;
     juce::Array<juce::File> queue;
+    bool working = false; // an import is running and will still look at the queue (guarded by lock)
     std::map<juce::String, BankRow> index;
     juce::File testFolder, testIndex;
     juce::StringArray failedFiles;

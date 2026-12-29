@@ -17,6 +17,7 @@
 #include "DSP/Analysis.h"
 #include "DSP/BackgroundWorker.h"
 #include "Audio/MidiLinkPort.h"
+#include "Library/UserFolders.h"
 
 namespace ParamIDs
 {
@@ -201,7 +202,7 @@ public:
     void sixteenLevels (int sliceIndex, int mode, int bank);
     // Folder of the last stems written (Separate drums / Extract drums), else the Separated folder; shown in Finder.
     int uiSkin = 0; // message thread. 0 auto (follows the mode), 1 NEON 2K5, 2 3842, 3 GOLD; saved with the project
-    juce::File getStemsFolder() const { return lastStemsFolder.isDirectory() ? lastStemsFolder : juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("NEURO MPC/Separated"); }
+    juce::File getStemsFolder() const { return lastStemsFolder.isDirectory() ? lastStemsFolder : neuro::userMusicFolder().getChildFile ("NEURO MPC/Separated"); }
     int teachDrum (int component, int sliceIndex);
     int teachDrumRange (int component, int64_t start, int64_t end);
     void clearTaughtDrums();
@@ -280,6 +281,7 @@ public:
     int getArpHeldCount() const noexcept                        { return arpHeldCount.load(); }
     int64_t getPlayhead() const noexcept                        { return engine.getPlayhead(); }
     const juce::String& getMissingSamplePath() const noexcept   { return missingSamplePath; }
+    const juce::String& getMissingSampleReason() const noexcept { return missingSampleReason; }
 
     enum class StretchStatus { original, rendering, ready };
     StretchStatus getStretchStatus (int sliceIndex) const;
@@ -354,7 +356,7 @@ private:
     std::shared_ptr<const neuro::SampleData> sample;
     neuro::SliceSet slices;
     int sampleVersion = 0;
-    juce::String missingSamplePath;
+    juce::String missingSamplePath, missingSampleReason;
 
     neuro::RtShared<neuro::SampleData> rtSample;
     neuro::RtShared<neuro::SliceSet> rtSlices;

@@ -56,7 +56,7 @@ public:
         addFilesButton.setTooltip ("Add audio files or folders to the Key Bank: each is analysed for its key and copied into ~/Music/NEURO MPC/Key Bank/<key>");
         addFilesButton.onClick = [this]
         {
-            chooser = std::make_unique<juce::FileChooser> ("Add samples to the Key Bank", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+            chooser = std::make_unique<juce::FileChooser> ("Add samples to the Key Bank", neuro::userMusicFolder());
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                       | juce::FileBrowserComponent::canSelectDirectories | juce::FileBrowserComponent::canSelectMultipleItems,
                                   [this] (const juce::FileChooser& fc)
@@ -76,7 +76,7 @@ public:
         addFolderButton.setTooltip ("Add a folder of samples to this section (indexed in place, nothing is copied)");
         addFolderButton.onClick = [this]
         {
-            chooser = std::make_unique<juce::FileChooser> ("Add a sample folder", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+            chooser = std::make_unique<juce::FileChooser> ("Add a sample folder", neuro::userMusicFolder());
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                                   [this] (const juce::FileChooser& fc)
                                   {

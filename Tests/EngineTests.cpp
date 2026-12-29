@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Library/KeyBank.h"
+#include "Library/UserFolders.h"
 #include "Core/TransientDetector.h"
 #include "Core/DrumNMF.h"
 
@@ -387,6 +388,36 @@ int main()
         r = render (p, 2, flood);
         CHECK (r.finite && r.peak <= 32 * 0.1f + 0.01f);
         render (p, 40);
+    }
+
+    // A stolen voice fades out instead of stopping dead: 32 held voices of a constant level, then one very quiet note.
+    {
+        neuro::SampleData flat;
+        flat.sampleRate = rate;
+        flat.buffer.setSize (1, 48000);
+        juce::FloatVectorOperations::fill (flat.buffer.getWritePointer (0), 0.5f, 48000);
+        neuro::SliceSet one;
+        one.reset (48000);
+        one.grid (1);
+        neuro::VoiceEngine engine;
+        engine.prepare (rate);
+        neuro::VoiceParams vp;
+        vp.attackMs = 0.0f;
+        juce::AudioBuffer<float> out (1, 1024);
+        std::vector<float> still (1024, 0.0f);
+        neuro::OutputBuses buses;
+        buses.main = &out;
+        for (int i = 0; i < 32; ++i) engine.playSlice (0, 0, 1.0f, 0.0f, 0, flat, one, nullptr, vp);
+        out.clear();
+        engine.render (buses, 0, 512, still.data());
+        engine.playSlice (0, 0, 0.0001f, 0.0f, 0, flat, one, nullptr, vp);
+        engine.render (buses, 512, 512, still.data());
+        const auto* o = out.getReadPointer (0);
+        float jump = 0.0f;
+        for (int i = 1; i < 1024; ++i) jump = std::max (jump, std::abs (o[i] - o[i - 1]));
+        std::printf ("  stolen voice: level %.2f -> %.2f, biggest step %.4f\n", o[0], o[1023], jump);
+        CHECK (std::abs (o[0] - 16.0f) < 0.01f && std::abs (o[1023] - 15.5f) < 0.01f); // it did stop
+        CHECK (jump < 0.01f);                                                        // a dead stop steps by 0.5
     }
 
     // Sample rate conversion: at 96 kHz host rate a slice lasts twice as many output samples.
@@ -1974,6 +2005,18 @@ int main()
         toneFile.deleteFile();
     }
 
+    // ---- v1.15.2 Sandboxed hosts (Logic Pro 13): user folders come from the account's home, not $HOME or the host's container ----
+    {
+        const auto* account = getpwuid (getuid());
+        const juce::File realHome (juce::String::fromUTF8 (account->pw_dir));
+        const juce::File realData (realHome.getChildFile ("Library/Application Support/NEURO MPC"));
+        CHECK (neuro::userHome() == realHome); // user home is the account's home
+        CHECK (! neuro::userHome().getFullPathName().contains ("/Library/Containers/")); // user home is never a sandbox container
+        CHECK (neuro::SampleLibrary::folder() == realData); // sample library lives in the real Application Support
+        CHECK (neuro::KeyBank::indexFile() == realData.getChildFile ("Key Bank.tsv")); // Key Bank index lives in the real Application Support
+        CHECK (neuro::KeyBank::bankFolder() == realHome.getChildFile ("Music/NEURO MPC/Key Bank")); // Key Bank lives in the real Music folder
+    }
+
     // ---- v1.15 Key Bank: many files dropped -> analysed in parallel, copied into key folders, originals untouched ----
     {
         const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("neuro_keybank_test");
@@ -2015,6 +2058,40 @@ int main()
         kb.importFiles (dropped);
         CHECK (kb.waitForImport (60000));
         CHECK (bankDir.getChildFile ("A note").getNumberOfChildFiles (juce::File::findFiles) == 502);
+
+        // Same name and same size but different audio: both are kept.
+        const auto other = tmp.getChildFile ("other/dup.wav");
+        other.getParentDirectory().createDirectory();
+        writeToneWav (other, 220.0, 0.4); // also an A
+        CHECK (other.getSize() == src.getChildFile ("dup.wav").getSize());
+        kb.importFiles ({ other.getFullPathName() });
+        CHECK (kb.waitForImport (60000));
+        CHECK (bankDir.getChildFile ("A note/dup (3).wav").hasIdenticalContentTo (other));
+
+        // Files added at any moment around the end of an import are never left waiting.
+        const auto late = tmp.getChildFile ("late");
+        late.createDirectory();
+        for (int i = 0; i < 60; ++i)
+        {
+            const auto f = late.getChildFile ("late " + juce::String (i) + ".wav");
+            writeToneWav (f, 110.0, 0.1);
+            kb.importFiles ({ f.getFullPathName() });
+            juce::Thread::sleep (i % 7);
+        }
+        CHECK (kb.waitForImport (60000));
+        int filed = 0;
+        for (const auto& item : juce::RangedDirectoryIterator (bankDir, true, "late *.wav", juce::File::findFiles)) { juce::ignoreUnused (item); ++filed; }
+        CHECK (filed == 60);
+
+        // A library section whose folders sit inside one another lists each file once.
+        neuro::LibrarySection nested { "Nested", { bankDir.getFullPathName(), tmp.getFullPathName(), bankDir.getChildFile ("A note").getFullPathName() } };
+        std::map<juce::String, int> visits;
+        CHECK (neuro::SampleLibrary::forEachFile (nested, [&] (const juce::File& f, const juce::File&) { ++visits[f.getFullPathName()]; return true; }));
+        int most = 0, audioFiles = 0;
+        for (const auto& [path, n] : visits)
+            if (neuro::SampleLibrary::isAudioFile (juce::File (path))) { most = std::max (most, n); ++audioFiles; }
+        std::printf ("  nested folders: %d audio files, listed at most %d time(s)\n", audioFiles, most);
+        CHECK (audioFiles > 1000 && most == 1);
         tmp.deleteRecursively();
     }
 

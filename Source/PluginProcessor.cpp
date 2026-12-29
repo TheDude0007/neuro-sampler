@@ -925,7 +925,7 @@ void NeuroMPCProcessor::stopPreview()
 
 juce::File NeuroMPCProcessor::kitsFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("NEURO MPC/Kits");
+    return neuro::userMusicFolder().getChildFile ("NEURO MPC/Kits");
 }
 
 bool NeuroMPCProcessor::buildKit (const std::vector<juce::File>& sounds, const juce::String& name, juce::String& error)
@@ -1378,6 +1378,12 @@ void NeuroMPCProcessor::updateArpSettings (double bpm)
     arp.setLatch (arpLatchParam->load() > 0.5f); // ...so un-latching can release latched notes
 }
 
+// A sandboxed host (Logic Pro 13) cannot reopen files in these folders by path.
+static bool isPrivacyProtected (const juce::File& file)
+{
+    return file.isAChildOf (neuro::userHome().getChildFile ("Downloads")) || file.isAChildOf (neuro::userHome().getChildFile ("Desktop"));
+}
+
 bool NeuroMPCProcessor::loadSample (const juce::File& file, juce::String& error)
 {
     const std::scoped_lock lock (modelLock);
@@ -1385,7 +1391,9 @@ bool NeuroMPCProcessor::loadSample (const juce::File& file, juce::String& error)
 
     if (reader == nullptr)
     {
-        error = "Unsupported or unreadable file: " + file.getFileName();
+        error = isPrivacyProtected (file) && juce::FileInputStream (file).failedToOpen()
+                    ? "Could not open " + file.getFileName() + ". Logic Pro 13 can't read Downloads or Desktop: move the file to your Music folder"
+                    : "Unsupported or unreadable file: " + file.getFileName();
         return false;
     }
 
@@ -1674,7 +1682,7 @@ NeuroMPCProcessor::DeconstructSummary NeuroMPCProcessor::deconstructLoop (int pa
 
 static juce::File separatedDirectory()
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("NEURO MPC/Separated");
+    return neuro::userMusicFolder().getChildFile ("NEURO MPC/Separated");
 }
 
 static bool writeWav24 (const juce::File& file, const juce::AudioBuffer<float>& buffer, double sampleRate)
@@ -1702,8 +1710,7 @@ namespace
 
     juce::File aiModelFile (int model)
     {
-        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-            .getChildFile ("Application Support/NEURO MPC/Models").getChildFile (aiModels[model].file);
+        return neuro::userDataFolder().getChildFile ("Models").getChildFile (aiModels[model].file);
     }
 
     constexpr const char* aiStemNames[] { "Drums", "Bass", "Other", "Vocals" }; // htdemucs target order
@@ -2530,7 +2537,7 @@ neuro::ProgressionBrain& NeuroMPCProcessor::theoryBrain()
     static neuro::ProgressionBrain brain = []
     {
         neuro::ProgressionBrain b;
-        const auto tsv = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("MP-Key/ChordLibrary.tsv");
+        const auto tsv = neuro::userMusicFolder().getChildFile ("MP-Key/ChordLibrary.tsv");
         if (tsv.existsAsFile())
             librarySize() = neuro::loadChordLibraryTsv (b, tsv.loadFileAsString().toStdString());
         return b;
@@ -3326,6 +3333,7 @@ bool NeuroMPCProcessor::applyStateTree (juce::ValueTree root)
     if (! juce::File::isAbsolutePath (path) || ! loadSample (juce::File (path), error))
     {
         missingSamplePath = path;
+        missingSampleReason = error;
         pendingSliceTree = root.getChildWithName ("SLICES").createCopy();
         return true;
     }
@@ -3397,8 +3405,7 @@ juce::File NeuroMPCProcessor::findMissingSampleIn (const juce::File& folder) con
 juce::File NeuroMPCProcessor::getPresetDirectory() const
 {
     return presetDirectory != juce::File() ? presetDirectory
-                                           : juce::File::getSpecialLocation (juce::File::userHomeDirectory)
-                                                 .getChildFile ("Library/Audio/Presets/NEURO MPC/NEURO MPC"); // pre-1.4 name kept: existing presets stay found
+                                           : neuro::userHome().getChildFile ("Library/Audio/Presets/NEURO MPC/NEURO MPC"); // pre-1.4 name kept: existing presets stay found
 }
 
 juce::Array<juce::File> NeuroMPCProcessor::getPresets() const

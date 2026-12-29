@@ -1,5 +1,6 @@
 #include "KeyBank.h"
 #include "SampleLibrary.h"
+#include "UserFolders.h"
 #include <thread>
 
 namespace neuro
@@ -17,7 +18,7 @@ KeyBank::~KeyBank()
 
 juce::File KeyBank::bankFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("NEURO MPC/Key Bank");
+    return userMusicFolder().getChildFile ("NEURO MPC/Key Bank");
 }
 
 juce::File KeyBank::indexFile()
@@ -116,14 +117,19 @@ bool KeyBank::analyse (const juce::File& file, juce::AudioFormatManager& formats
 
 void KeyBank::importFiles (const juce::StringArray& paths)
 {
+    bool start = false;
     {
         const std::scoped_lock l (lock);
         for (const auto& p : paths)
             queue.add (juce::File (p));
+
+        start = ! working; // a running import picks the new files up itself
+        working = true;
     }
 
-    if (! isThreadRunning())
+    if (start)
     {
+        waitForThreadToExit (-1); // the last import has nothing left to do but return
         done = 0;
         total = 0;
         failed = 0;
@@ -140,6 +146,7 @@ void KeyBank::cancel()
     stopThread (10000);
     const std::scoped_lock l (lock);
     queue.clear();
+    working = false;
 }
 
 bool KeyBank::waitForImport (int timeoutMs)
@@ -182,7 +189,7 @@ juce::File KeyBank::importOne (const juce::File& source, juce::AudioFormatManage
         // The same file dropped again lands on itself; a different file of the same name gets " (2)", " (3)"...
         target = group.getChildFile (source.getFileName());
 
-        for (int i = 2; target.exists() && target.getSize() != source.getSize(); ++i)
+        for (int i = 2; target.exists() && ! target.hasIdenticalContentTo (source); ++i)
             target = group.getChildFile (source.getFileNameWithoutExtension() + " (" + juce::String (i) + ")" + source.getFileExtension());
 
         if (source != target && ! target.exists() && ! source.copyFileTo (target))
@@ -195,6 +202,22 @@ juce::File KeyBank::importOne (const juce::File& source, juce::AudioFormatManage
 }
 
 void KeyBank::run()
+{
+    while (! threadShouldExit())
+    {
+        importQueue();
+
+        const std::scoped_lock l (lock);
+
+        if (queue.isEmpty()) // decided under the lock: files added from here on start a new import
+        {
+            working = false;
+            return;
+        }
+    }
+}
+
+void KeyBank::importQueue()
 {
     while (! threadShouldExit())
     {

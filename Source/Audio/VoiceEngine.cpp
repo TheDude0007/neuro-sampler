@@ -232,11 +232,23 @@ void VoiceEngine::playSlice (int index, int noteTag, float level, float pitchOff
 
     auto* v = &voices[0];
 
-    for (auto& candidate : voices)
+    for (size_t i = 0; i < (size_t) maxVoices; ++i)
     {
+        auto& candidate = voices[i];
         if (! candidate.active) { v = &candidate; break; }
         if (candidate.order < v->order) v = &candidate; // steal the oldest
     }
+
+    // A stolen voice that has already sounded fades out in a spare slot instead of clicking.
+    if (v->active && v->pos != (v->baseRate < 0.0 ? (double) (v->end - 1) : (double) v->start))
+        for (size_t i = (size_t) maxVoices; i < voices.size(); ++i)
+            if (! voices[i].active)
+            {
+                voices[i] = *v;
+                voices[i].releasing = true;
+                voices[i].releaseStep = std::max (v->releaseStep, 1.0f / (chokeMs * 0.001f * (float) hostRate));
+                break;
+            }
 
     const auto rate = sample.sampleRate / hostRate * std::exp2 (pitch / 12.0);
 

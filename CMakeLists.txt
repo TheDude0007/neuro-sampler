@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(NEURO_MPC VERSION 1.15.1 LANGUAGES C CXX)
+project(NEURO_MPC VERSION 1.15.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,9 @@ target_compile_definitions(neuro_demucs PRIVATE NDEBUG EIGEN_NO_DEBUG)
 target_compile_options(neuro_demucs PRIVATE -w -O3 -ffp-contract=fast)
 set_target_properties(neuro_demucs PROPERTIES XCODE_ATTRIBUTE_GCC_OPTIMIZATION_LEVEL 3) # also optimised in Debug: Eigen is unusable at -O0
 
+# OFF builds without touching the installed plug-ins (a DAW may have them open).
+option(NEURO_INSTALL "Copy the plug-ins into ~/Library/Audio/Plug-Ins after building" ON)
+
 juce_add_plugin(NEURO_MPC
     COMPANY_NAME "Neuro"
     BUNDLE_ID "org.neurompc.neurompc"
@@ -51,8 +54,9 @@ juce_add_plugin(NEURO_MPC
     NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    AU_SANDBOX_SAFE TRUE # sandboxed hosts (Logic Pro 13) otherwise stop at a permission prompt before the plug-in loads
     VST3_CATEGORIES Instrument Sampler
-    COPY_PLUGIN_AFTER_BUILD TRUE)
+    COPY_PLUGIN_AFTER_BUILD ${NEURO_INSTALL})
 
 target_sources(NEURO_MPC PRIVATE
     Source/PluginProcessor.cpp

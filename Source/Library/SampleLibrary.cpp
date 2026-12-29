@@ -1,5 +1,7 @@
 #include "SampleLibrary.h"
 #include "KeyBank.h"
+#include "UserFolders.h"
+#include <unordered_set>
 
 namespace neuro
 {
@@ -17,7 +19,7 @@ SampleLibrary::~SampleLibrary()
 
 juce::File SampleLibrary::folder()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support/NEURO MPC");
+    return userDataFolder();
 }
 
 bool SampleLibrary::isAudioFile (const juce::File& f)
@@ -108,7 +110,35 @@ void SampleLibrary::rescanIfStale()
         rescan();
 }
 
+bool SampleLibrary::forEachFile (const LibrarySection& section, const std::function<bool (const juce::File&, const juce::File&)>& onFile)
+{
+    std::unordered_set<std::string> seen;
+
+    for (const auto& rootPath : section.roots)
+    {
+        const juce::File root (rootPath);
+
+        for (const auto& item : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles))
+        {
+            const auto& f = item.getFile();
+
+            if (isAudioFile (f) && ! seen.insert (f.getFullPathName().toStdString()).second)
+                continue;
+
+            if (! onFile (f, root))
+                return false;
+        }
+    }
+
+    return true;
+}
+
 void SampleLibrary::run()
+{
+    while (! threadShouldExit() && ! scan()) {}
+}
+
+bool SampleLibrary::scan()
 {
     const auto snapshot = getSections();
     const auto bank = KeyBank::loadIndex(); // keys and types the Key Bank analysed from audio
@@ -116,64 +146,64 @@ void SampleLibrary::run()
     scanCount = 0;
 
     for (size_t s = 0; s < snapshot.size(); ++s)
-        for (const auto& rootPath : snapshot[s].roots)
+    {
+        const auto finished = forEachFile (snapshot[s], [&] (const juce::File& f, const juce::File& root)
         {
-            const juce::File root (rootPath);
+            if (threadShouldExit())
+                return false;
 
-            for (const auto& item : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles))
+            if (! isAudioFile (f))
+                return true;
+
+            LibraryEntry e;
+            e.path = f.getFullPathName();
+            e.name = f.getFileNameWithoutExtension();
+            const auto rel = f.getParentDirectory().getRelativePathFrom (root);
+            std::vector<std::string> folders;
+
+            if (rel != ".")
+                for (const auto& part : juce::StringArray::fromTokens (rel, "/", ""))
+                    folders.push_back (part.toStdString());
+
+            e.pack = folders.empty() ? root.getFileName() : juce::String (folders.front());
+            e.info = classifySample (e.name.toStdString(), folders);
+
+            if (const auto it = bank.find (e.path); it != bank.end())
             {
-                if (threadShouldExit())
-                    return;
+                const auto& k = it->second.key;
+                e.info.keyPc = k.kind == BankKey::Kind::none ? -1 : k.pc;
+                e.info.keyNamed = k.kind == BankKey::Kind::key;
+                e.info.minor = k.kind == BankKey::Kind::key && k.minor;
+                e.info.keyGuess = k.guess;
 
-                const auto& f = item.getFile();
-
-                if (! isAudioFile (f))
-                    continue;
-
-                LibraryEntry e;
-                e.path = f.getFullPathName();
-                e.name = f.getFileNameWithoutExtension();
-                const auto rel = f.getParentDirectory().getRelativePathFrom (root);
-                std::vector<std::string> folders;
-
-                if (rel != ".")
-                    for (const auto& part : juce::StringArray::fromTokens (rel, "/", ""))
-                        folders.push_back (part.toStdString());
-
-                e.pack = folders.empty() ? root.getFileName() : juce::String (folders.front());
-                e.info = classifySample (e.name.toStdString(), folders);
-
-                if (const auto it = bank.find (e.path); it != bank.end())
-                {
-                    const auto& k = it->second.key;
-                    e.info.keyPc = k.kind == BankKey::Kind::none ? -1 : k.pc;
-                    e.info.keyNamed = k.kind == BankKey::Kind::key;
-                    e.info.minor = k.kind == BankKey::Kind::key && k.minor;
-                    e.info.keyGuess = k.guess;
-
-                    if (it->second.type != SampleType::other)
-                        e.info.type = it->second.type;
-                }
-                e.searchText = f.getRelativePathFrom (root).toLowerCase();
-                e.section = (int) s;
-                found.push_back (std::move (e));
-                ++scanCount;
+                if (it->second.type != SampleType::other)
+                    e.info.type = it->second.type;
             }
-        }
+            e.searchText = f.getRelativePathFrom (root).toLowerCase();
+            e.section = (int) s;
+            found.push_back (std::move (e));
+            ++scanCount;
+            return true;
+        });
+
+        if (! finished)
+            return true; // stopped
+    }
 
     std::sort (found.begin(), found.end(), [] (const auto& a, const auto& b) { return a.name.compareNatural (b.name) < 0; });
 
     {
         const std::scoped_lock l (lock);
 
-        if (sections.size() != snapshot.size()) // sections changed while scanning: scan again
-            return;
+        if (sections != snapshot) // sections changed while scanning: scan again
+            return false;
 
         entries = std::move (found);
     }
 
     saveCache();
     ++version;
+    return true;
 }
 
 std::vector<LibraryEntry> SampleLibrary::query (int section, int type, const juce::String& text, const juce::String& pack, size_t limit,

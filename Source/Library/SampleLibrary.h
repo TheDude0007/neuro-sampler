@@ -4,6 +4,7 @@
 #include "../Core/SampleCategory.h"
 #include <juce_core/juce_core.h>
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <random>
 
@@ -24,6 +25,7 @@ struct LibrarySection
 {
     juce::String name;
     juce::StringArray roots;
+    bool operator== (const LibrarySection&) const = default;
 };
 
 // A sample's key as the Key Bank groups it: a key with its mode, a single note, or none.
@@ -90,9 +92,13 @@ public:
     std::optional<LibraryEntry> pickRandom (int section, SampleType type, const juce::String& pack, std::mt19937& rng) const;
 
     static bool isAudioFile (const juce::File&);
+    // Visits every file under a section's folders, audio files once each: folders may sit inside one another.
+    // onFile (file, root) returns false to stop, and then so does this.
+    static bool forEachFile (const LibrarySection&, const std::function<bool (const juce::File&, const juce::File&)>& onFile);
 
 private:
     void run() override;
+    bool scan(); // false: the sections changed meanwhile, so the result was dropped
     void saveConfig() const;
     void loadConfig();
     void saveCache() const;

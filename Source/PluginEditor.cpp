@@ -1920,6 +1920,8 @@ void NeuroMPCEditor::updateInfo()
 
     if (lastError.isNotEmpty())
         text << "\n" << lastError;
+    else if (proc.getMissingSamplePath().isNotEmpty())
+        text << "\n" << proc.getMissingSampleReason();
 
     info.setText (text, juce::dontSendNotification);
 }

@@ -100,8 +100,9 @@ class VoiceEngine
 {
 public:
     static constexpr int maxVoices = 32;
+    static constexpr int fadeVoices = 8;    // spare slots where stolen voices fade out
     static constexpr int baseNote = 0;      // pad mode without a pad map: C-2 (note 0, lowest key) -> slice 1
-    static constexpr float chokeMs = 5.0f;  // fade applied to choked voices
+    static constexpr float chokeMs = 5.0f;  // fade applied to choked and stolen voices
 
     void prepare (double hostSampleRate) noexcept;
     // Routes a note: keyboard mode -> the keyboard slice; pad mode -> every pad on that note (layers), or note n -> slice n without pads.
@@ -154,7 +155,7 @@ private:
         uint64_t order = 0;
     };
 
-    std::array<Voice, maxVoices> voices;
+    std::array<Voice, maxVoices + fadeVoices> voices; // the last fadeVoices only ever fade out
     double hostRate = 44100.0;
     uint64_t counter = 0;
     std::atomic<int64_t> playhead { -1 };

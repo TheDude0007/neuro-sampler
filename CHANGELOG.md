@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.15.3 (2026-12-29): Opens in sandboxed hosts
+- **Changed: the Audio Unit is now marked sandbox-safe.** Without it, a sandboxed host (Logic Pro 13) has to get permission to lower its security before the plug-in loads, and the editor may never appear.
+- A sandboxed host cannot reopen samples stored in Downloads or Desktop. NEURO now says so and asks for the file to be moved to Music.
+- **Fixed: samples listed twice** when a library section holds a folder and folders inside it.
+- Fixed: adding or removing a section during a scan threw the scan away. It now scans again.
+- Fixed: the Key Bank skipped a different sound that had the same name and size as one it already had, and could leave files waiting if they were dropped just as an import finished.
+- Fixed: with all 32 voices in use, the oldest voice stopped dead, which could click. It now fades out over 5 ms.
+- `cmake -DNEURO_INSTALL=OFF` builds without replacing the installed plug-ins, so a DAW can stay open.
+
+## 1.15.2 (2026-12-27): Logic Pro 13
+- **Fixed: the sample library, Key Bank index, presets and AI models were missing in Logic Pro 13.** Logic 13 is sandboxed, so "home" is a private folder there and the plug-in looked for its files in the wrong place. It now always uses your real home folder, so every DAW shows the same library.
+
 ## 1.15.1 (2026-12-14): Loops follow the DAW tempo
 - **Fixed: loops didn't follow the DAW tempo** unless the file name or metadata said their BPM. Tempo Lock now **measures a loop's tempo from the audio** on load. It snaps to the tempo at which the file is exactly 1, 2, 4 ... 64 bars, so the loop doesn't drift against the song. One-shots, pads and tones still play at their own speed.
 - **The octave nearest the song is used:** a 70 BPM loop in a 140 BPM song plays at its own speed instead of being slowed to half. A measured tempo that is double or half the real one stays in sync.
